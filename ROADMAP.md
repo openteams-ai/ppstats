@@ -19,9 +19,12 @@ dependencies (ppstats → ppspecial).
   scipy call.
 - Compiler gaps go upstream as postpython issues with minimal
   reproducers; reference them from this file.
-- Default verification target is the released `postpyc` from PyPI
-  (currently 0.3.0); use a postpython checkout on `main` only when
-  chasing unreleased features, and confirm the branch first.
+- Compiler-dependent acceptance requires two lanes: the released minimum
+  `postpyc` from PyPI (currently 0.3.0) and current upstream postpython `main`.
+  Record the exact upstream SHA. A detached submodule checkout is acceptable
+  only when `HEAD`, local `main`, `origin/main`, and live GitHub `main` all
+  resolve to that SHA. Fresh recorded builds in both lanes are authoritative;
+  neither lane replaces the other.
 - Each target lands as a reviewable PR with tests in both execution
   modes and a status update here.
 
@@ -75,12 +78,57 @@ kurtosis, weighted g/h-means, `nan_policy`.
 
 ## Target 2: Accuracy and Compatibility Harness
 
-Status: `Ready`
+Status: `Active`
 
-Mirror ppspecial's Target 3: per-function accuracy table, optional
-scipy-backed comparison mode, compensated/pairwise summation decision
-for long vectors, edge-case coverage (±0, infinities, NaN propagation,
-single-element and empty vectors).
+Follow ppspecial Target 3 (still `Ready`): publish accuracy contracts, optional
+scipy cross-checks, compiled/interpreted consistency, long-vector summation
+work, and edge-case coverage. Existing hardcoded tests, the `norm_ppf`
+zero-crossing regression, and `../ppstats-bench` are groundwork. This stacked
+PR is policy-only; T2.1 remains `Active` until its implementation PRs land.
+Full scope and the dependency graph are in
+[`docs/target-2-plan.md`](docs/target-2-plan.md).
+
+Required compiler lanes are postpyc 0.3.0 from PyPI and current upstream
+postpython `main`, with ppspecial 0.1.2 (`435ecfe`) as the current dependency
+baseline. Verification records fresh builds and exact SHAs in both lanes. Native
+path/mtime checks establish only that an extension is local and not older than
+local ppstats source; they do not establish compiler or dependency provenance.
+
+Accuracy policy: published tolerances cannot be weakened. General and
+direct-formula cases target 1e-12 relative error with case-specific absolute
+tolerances; normal CDF/PPF use their documented absolute envelopes. Generic
+comparisons treat ±0 numerically equal, while `AccuracyCase`/the comparator will
+support explicit case-level signed-zero checks for T2.2. Requested missing modes
+fail without fallback, and numerical report failures return nonzero.
+
+Packaging acceptance uses the PyPA `build` frontend, inspects wheel/sdist
+contents, and smoke-tests both artifacts in fresh environments. Hatchling
+remains the source-only PEP 517 backend; no native Hatch, install-time, or
+import-time compilation hooks are allowed.
+
+Sub-slices (T2.1 first; T2.2/T2.3/T2.4 then parallelize; T2.6 closes):
+
+- **T2.1 — Harness foundation** · `Active`. Build the canonical baseline-case
+  registry, comparator, and interpreted/native report for all public exports;
+  this is the foundation for, not the completed domain-wide accuracy table.
+  Default references are hardcoded and scipy-free; live scipy is lazy opt-in.
+- **T2.2 — Reduction edge cases** · `Ready`. Cover empty, single-element, ±0,
+  ±inf, and NaN cases for the nine descriptive kernels. Record values, warnings,
+  exceptions, and shapes before choosing guards; request signed-zero checking
+  only where sign is part of the case contract.
+- **T2.3 — Distribution edge cases / invalid params** · `Ready` (partly
+  `Blocked` on #36). Cover `scale <= 0`, `q` outside `[0,1]`, NaN inputs, and
+  ±inf x; resolve or explicitly pin the `scale = 0` mode divergence. Keep the
+  ±1e308 endpoint behavior documented until #36 permits true NaN/∞ results.
+- **T2.4 — Long-vector summation decision** · `Ready` (may split). Compare
+  Neumaier and pairwise strategies for `_mean`/`_sumsq`; record accuracy/perf
+  tradeoffs and file any recursion/workspace compiler gap upstream.
+- **T2.5 — `norm_ppf`/`ndtri` accuracy** · `Blocked`, coordinated with
+  ppspecial and optional in T2. ppstats re-verifies after an upstream `ndtri`
+  improvement; do not weaken the current absolute envelope meanwhile.
+- **T2.6 — Docs consolidation + flip to `Done`** · `Later`. Publish the final
+  accuracy/domain results, reconcile upstream issues, complete packaging
+  acceptance, and record both compiler lanes and exact dependency SHAs.
 
 ## Target 3: Distributions via ppspecial (cross-package POST)
 
