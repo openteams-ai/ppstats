@@ -33,7 +33,7 @@ dependencies = [
 
 [project.optional-dependencies]
 numpy = ["numpy"]
-dev = ["pytest>=7", "numpy"]
+dev = ["pytest>=7", "numpy", "build>=1.2"]
 
 [project.urls]
 Repository = "https://github.com/openteams-ai/ppstats"
@@ -45,7 +45,7 @@ Standard = "https://github.com/openteams-ai/postpython/blob/main/docs/spec.md"
 packages = ["ppstats"]
 
 [tool.hatch.build.targets.sdist]
-include = ["ppstats", "tests", "scripts", "README.md", "ROADMAP.md", "pyproject.toml"]
+include = ["ppstats", "tests", "scripts", "docs", "README.md", "ROADMAP.md", "pyproject.toml"]
 
 [tool.hatch.metadata]
 allow-direct-references = true
@@ -69,12 +69,16 @@ c-compiler = "*"
 pytest = ">=7"
 numpy = "*"
 
+[tool.pixi.feature.dev.pypi-dependencies]
+build = ">=1.2"
+
 [tool.pixi.environments]
 default = { solve-group = "default" }
 dev = { features = ["dev"], solve-group = "default" }
 
 [tool.pixi.tasks]
 test = { cmd = "pytest tests/", description = "Run interpreted, NumPy extension, and C ABI tests." }
+build-dist = { cmd = "python -m build", description = "Build the source-only Python wheel and sdist." }
 build-native = { cmd = "python scripts/build_native.py", description = "Compile each kernel module to a native shared library and report status." }
 build-prefix = { cmd = "python scripts/build_prefix.py", description = "Build the libppstats package-manager layout under dist/prefix." }
 build-ext = { cmd = "python scripts/build_ext.py", description = "Build ppstats_native, an importable NumPy-ufunc extension module." }
