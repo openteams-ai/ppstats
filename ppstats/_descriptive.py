@@ -233,6 +233,14 @@ def zscore(a: Array[Float64], ddof: Int64, out: Array[Float64]) -> None:
 
     scipy default is zscore(a, 0). A constant input yields NaN (0/0).
     """
+    # Empty input: nothing to standardize. Return the empty output before
+    # _mean divides by len(a); interpreted mode would otherwise raise
+    # ZeroDivisionError while compiled/native and scipy return an empty
+    # array. Unlike the scalar reductions, this needs no NaN sentinel, so
+    # it is safe to fix now (the scalar-empty NaN parity is gated on
+    # postpython #36; see docs/issues/ppstats-empty-vector-divergence.md).
+    if len(a) == 0:
+        return
     m: Float64 = _mean(a)
     ss: Float64 = _sumsq(a, m)
     n: Float64 = 1.0 * len(a)

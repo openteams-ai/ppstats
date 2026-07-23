@@ -118,18 +118,41 @@ coverage or a final per-function accuracy table.
 
 ## T2.2 — Reduction edge cases (empty, single-element, ±0, ∞, NaN)
 
-**Status:** `Ready` after T2.1
+**Status:** `Active`
 
 **Goal:** pin domain behavior for the nine descriptive kernels beyond the
 baseline vectors.
 
-- Cover empty vectors, `n = 1`, `±0.0`, `±inf`, and NaN propagation in both
-  modes; record return values, warnings, exceptions, and shapes before adding
-  guards.
-- Use T2.1's explicit case-level signed-zero check only where sign is part of
-  the contract; generic numerical comparisons continue to equate `±0.0`.
-- Do not assume empty-vector arithmetic matches across modes. postpython #36
-  separately blocks direct NaN/∞ constants.
+**Findings.** The empirical edge matrix is complete. For `n = 1`, `±0.0`,
+`±inf`, NaN in the first/middle/last position, and constant vectors, all nine
+kernels agree across interpreted and compiled/native modes and match
+scipy/numpy. No signed-zero divergence exists (numpy `mean([-0.0, -0.0])` is
+`+0.0`), so no case here requires T2.1's explicit signed-zero check.
+
+The **only** cross-mode divergence is the **empty input vector**: interpreted
+scalar reductions (`mean`, `variance`, `gmean`, `hmean`, `skew`, `kurtosis`,
+`moment(a, 2)`, `sem(a, 1)`) raise `ZeroDivisionError` — Python raises on scalar
+`0.0 / 0` — while compiled/native and scipy return NaN under IEEE division.
+`moment(a, 0)` → `1.0` and `moment(a, 1)` → `0.0` return early before dividing
+and never diverge.
+
+**Two-step resolution.**
+
+1. **Now (this slice):** fix `zscore`'s empty case — its `(n)` output is simply
+   empty, so an early `return` before `_mean` needs no NaN constant and is safe
+   on the released compiler; interpreted `zscore([], 0)` now returns an empty
+   array like compiled/native and scipy. Land the full edge matrix as tests and
+   pin the scalar-empty divergence: interpreted `pytest.raises(ZeroDivisionError)`,
+   compiled/native `assert np.isnan(...)`.
+2. **Later (gated on #36 / PR #43):** once a `postpyc` release adopts the #36 fix
+   for compile-safe NaN, add `if len(a) == 0: out[0] = NAN; return` guards to the
+   scalar reductions and flip the interpreted pins to `math.isnan`, restoring
+   full cross-mode parity with scipy.
+
+The divergence is documented and deliberately pinned in
+[`docs/issues/ppstats-empty-vector-divergence.md`](issues/ppstats-empty-vector-divergence.md);
+it weakens no published tolerance and does not touch the released-compiler
+build.
 
 ## T2.3 — Distribution edge cases and invalid parameters
 

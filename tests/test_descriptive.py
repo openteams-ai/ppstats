@@ -236,6 +236,172 @@ class TestZscore:
         assert_close(v, 1.0, rtol=1e-10)
 
 
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+class TestReductionEdgeCases:
+    """Edge inputs for the nine descriptive kernels, interpreted mode.
+
+    Every value below is empirically confirmed to agree across interpreted
+    and compiled/native modes and to match scipy/numpy, EXCEPT the empty
+    input vector: interpreted scalar reductions raise ``ZeroDivisionError``
+    (Python raises on scalar 0.0/0) while compiled/native and scipy return
+    NaN. That divergence is documented and temporarily pinned here (see
+    ``docs/issues/ppstats-empty-vector-divergence.md``); the compiled side
+    is covered in test_native_ext.py.
+    """
+
+    # Edge vectors (float64-exact inputs)
+    SINGLE = [5.0]
+    POS_ZERO = [0.0, 0.0]
+    NEG_ZERO = [-0.0, -0.0]
+    POSINF = [float("inf"), 1.0]
+    NEGINF = [float("-inf"), 1.0]
+    NAN_FIRST = [float("nan"), 1.0, 2.0]
+    NAN_MIDDLE = [1.0, float("nan"), 2.0]
+    NAN_LAST = [1.0, 2.0, float("nan")]
+    CONSTANT = [3.0, 3.0, 3.0]
+
+    @staticmethod
+    def _isnan(value):
+        # Kernels return 0-d numpy arrays; math.isnan accepts the scalar.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            return math.isnan(value)
+
+    @classmethod
+    def _all_nan(cls, out):
+        return all(cls._isnan(z) for z in out)
+
+    # -- single element --------------------------------------------------
+    def test_single(self):
+        # np.mean/np.var([5]); scipy.stats.gmean/hmean/moment/sem([5])
+        assert_close(mean(self.SINGLE), 5.0)
+        assert_close(variance(self.SINGLE), 0.0, rtol=0.0, atol=1e-300)
+        assert_close(gmean(self.SINGLE), 5.0)
+        assert_close(hmean(self.SINGLE), 5.0)
+        assert moment(self.SINGLE, 2) == 0.0            # scipy.stats.moment([5], order=2)
+        assert self._isnan(skew(self.SINGLE))           # scipy.stats.skew([5]) → nan
+        assert self._isnan(kurtosis(self.SINGLE))       # scipy.stats.kurtosis([5]) → nan
+        assert self._isnan(sem(self.SINGLE, 1))         # scipy.stats.sem([5]) → nan (ddof=1==n)
+        out = zscore(self.SINGLE, 0)                    # scipy.stats.zscore([5]) → [nan]
+        assert len(out) == 1
+        assert self._all_nan(out)
+
+    # -- signed zeros ----------------------------------------------------
+    def _check_all_zero(self, vec):
+        # numpy/scipy: mean/var/gmean/hmean/moment(,2)/sem all 0.0;
+        # skew/kurtosis/zscore NaN (0/0). numpy mean([-0.,-0.]) is +0.0,
+        # so no signed-zero divergence to check here.
+        assert mean(vec) == 0.0
+        assert variance(vec) == 0.0
+        assert gmean(vec) == 0.0
+        assert hmean(vec) == 0.0
+        assert moment(vec, 2) == 0.0
+        assert sem(vec, 1) == 0.0
+        assert self._isnan(skew(vec))
+        assert self._isnan(kurtosis(vec))
+        assert self._all_nan(zscore(vec, 0))
+
+    def test_pos_zero(self):
+        self._check_all_zero(self.POS_ZERO)
+
+    def test_neg_zero(self):
+        self._check_all_zero(self.NEG_ZERO)
+
+    # -- infinities ------------------------------------------------------
+    def test_posinf(self):
+        # [inf, 1]: mean inf, variance nan, gmean inf, hmean 2.0,
+        # skew/kurtosis/moment(,2)/sem nan, zscore all-nan.
+        vec = self.POSINF
+        assert math.isinf(mean(vec)) and mean(vec) > 0
+        assert self._isnan(variance(vec))
+        assert math.isinf(gmean(vec)) and gmean(vec) > 0
+        assert_close(hmean(vec), 2.0)                   # 2 / (1/inf + 1/1) == 2.0
+        assert self._isnan(skew(vec))
+        assert self._isnan(kurtosis(vec))
+        assert self._isnan(moment(vec, 2))
+        assert self._isnan(sem(vec, 1))
+        assert self._all_nan(zscore(vec, 0))
+
+    def test_neginf(self):
+        # [-inf, 1]: mean -inf, variance nan, gmean nan (negative-element
+        # rule), hmean nan, skew/kurtosis/moment(,2)/sem nan, zscore all-nan.
+        vec = self.NEGINF
+        assert math.isinf(mean(vec)) and mean(vec) < 0
+        assert self._isnan(variance(vec))
+        assert self._isnan(gmean(vec))
+        assert self._isnan(hmean(vec))
+        assert self._isnan(skew(vec))
+        assert self._isnan(kurtosis(vec))
+        assert self._isnan(moment(vec, 2))
+        assert self._isnan(sem(vec, 1))
+        assert self._all_nan(zscore(vec, 0))
+
+    # -- NaN propagation (first / middle / last) -------------------------
+    @pytest.mark.parametrize(
+        "vec",
+        [NAN_FIRST, NAN_MIDDLE, NAN_LAST],
+        ids=["nan_first", "nan_middle", "nan_last"],
+    )
+    def test_nan_propagates(self, vec):
+        assert self._isnan(mean(vec))
+        assert self._isnan(variance(vec))
+        assert self._isnan(gmean(vec))
+        assert self._isnan(hmean(vec))
+        assert self._isnan(skew(vec))
+        assert self._isnan(kurtosis(vec))
+        assert self._isnan(moment(vec, 2))
+        assert self._isnan(sem(vec, 1))
+        assert self._all_nan(zscore(vec, 0))
+
+    # -- constant vector -------------------------------------------------
+    def test_constant(self):
+        # scipy.stats: mean 3, variance 0, skew/kurtosis/zscore nan.
+        assert_close(mean(self.CONSTANT), 3.0)
+        assert variance(self.CONSTANT) == 0.0
+        assert self._isnan(skew(self.CONSTANT))
+        assert self._isnan(kurtosis(self.CONSTANT))
+        assert self._all_nan(zscore(self.CONSTANT, 0))
+
+    # -- empty vector: documented, temporary divergence ------------------
+    # In interpreted mode the scalar reductions divide by len(a) == 0 and
+    # Python raises ZeroDivisionError, whereas compiled/native and scipy
+    # return NaN. Adding compile-safe NaN guards to the scalar reductions
+    # is blocked on postpython #36 (fix in PR
+    # https://github.com/openteams-ai/postpython/pull/43). Once a postpyc
+    # release adopts it, replace these pytest.raises pins with math.isnan
+    # assertions. See docs/issues/ppstats-empty-vector-divergence.md.
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda: mean([]),
+            lambda: variance([]),
+            lambda: gmean([]),
+            lambda: hmean([]),
+            lambda: skew([]),
+            lambda: kurtosis([]),
+            lambda: moment([], 2),
+            lambda: sem([], 1),
+        ],
+        ids=["mean", "variance", "gmean", "hmean", "skew", "kurtosis",
+             "moment2", "sem1"],
+    )
+    def test_empty_scalar_reduction_raises_pending_36(self, call):
+        with pytest.raises(ZeroDivisionError):
+            call()
+
+    def test_empty_moment_order_zero_and_one_are_exact(self):
+        # moment(,0)/moment(,1) return early before dividing, so they agree
+        # across modes and match scipy even for the empty input.
+        assert moment([], 0) == 1.0                     # scipy.stats.moment([], order=0)
+        assert moment([], 1) == 0.0                     # scipy.stats.moment([], order=1)
+
+    def test_empty_zscore_returns_empty(self):
+        # zscore's empty case is fixed now (early return, no NaN needed):
+        # interpreted matches compiled/native and scipy.stats.zscore([]).
+        out = zscore([], 0)
+        assert len(out) == 0
+
+
 class TestBroadcasting:
     """Batch (2-D) inputs reduce along the last axis, gufunc-style."""
 
