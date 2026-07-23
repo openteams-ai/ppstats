@@ -5,6 +5,7 @@ import importlib
 import importlib.util
 import inspect
 import math
+import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -306,3 +307,244 @@ def test_run_case_surfaces_comparison_diagnostics():
     assert result.comparison is not None
     assert "tolerance exceeded" in result.comparison.reason
     assert result.comparison.reason in result.diagnostic
+
+
+@pytest.fixture
+def accuracy_report(monkeypatch):
+    module_path = Path(__file__).parents[1] / "scripts" / "accuracy_report.py"
+    module_name = "accuracy_report_under_test"
+    spec = importlib.util.spec_from_file_location(module_name, module_path)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setitem(sys.modules, module_name, module)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _fake_native_tree(tmp_path, *, extension_time, source_time):
+    root = tmp_path / "repo"
+    package = root / "ppstats"
+    package.mkdir(parents=True)
+    source = package / "kernel.py"
+    extension = root / "ppstats_native.so"
+    source.write_text("# source\n")
+    extension.write_text("native placeholder\n")
+    os.utime(source, ns=(source_time, source_time))
+    os.utime(extension, ns=(extension_time, extension_time))
+    return root, extension
+
+
+def test_native_report_accepts_local_source_current_extension(
+    accuracy_report, monkeypatch, tmp_path, capsys
+):
+    root, extension = _fake_native_tree(
+        tmp_path, extension_time=2_000_000_000, source_time=1_000_000_000
+    )
+    case = ACCURACY_CASES[0]
+    native = SimpleNamespace(
+        __file__=str(extension),
+        **{case.name: lambda *_args: case.expected},
+    )
+    monkeypatch.setattr(accuracy_report, "ROOT", root)
+    monkeypatch.setattr(accuracy_report, "ACCURACY_CASES", (case,))
+    monkeypatch.setattr(accuracy_report.importlib, "import_module", lambda _name: native)
+
+    assert accuracy_report.main(["--mode", "native"]) == 0
+    assert f"{case.name}\tnative" in capsys.readouterr().out
+
+
+def _assert_native_setup_error(accuracy_report, capsys):
+    assert accuracy_report.main(["--mode", "native"]) == 2
+    error = capsys.readouterr().err
+    assert "local/source-current" in error
+    assert "fresh `pixi run -e dev build-ext`" in error
+
+
+def test_native_report_rejects_external_extension_with_exit_two(
+    accuracy_report, monkeypatch, tmp_path, capsys
+):
+    root, _extension = _fake_native_tree(
+        tmp_path, extension_time=2_000_000_000, source_time=1_000_000_000
+    )
+    outside = tmp_path / "external" / "ppstats_native.so"
+    outside.parent.mkdir()
+    outside.write_text("external native placeholder\n")
+    native = SimpleNamespace(__file__=str(outside))
+    monkeypatch.setattr(accuracy_report, "ROOT", root)
+    monkeypatch.setattr(accuracy_report.importlib, "import_module", lambda _name: native)
+
+    _assert_native_setup_error(accuracy_report, capsys)
+
+
+def test_native_report_rejects_stale_extension_with_exit_two(
+    accuracy_report, monkeypatch, tmp_path, capsys
+):
+    root, extension = _fake_native_tree(
+        tmp_path, extension_time=1_000_000_000, source_time=2_000_000_000
+    )
+    native = SimpleNamespace(__file__=str(extension))
+    monkeypatch.setattr(accuracy_report, "ROOT", root)
+    monkeypatch.setattr(accuracy_report.importlib, "import_module", lambda _name: native)
+
+    _assert_native_setup_error(accuracy_report, capsys)
+
+
+def test_native_report_rejects_unusable_extension_with_exit_two(
+    accuracy_report, monkeypatch, tmp_path, capsys
+):
+    root, extension = _fake_native_tree(
+        tmp_path, extension_time=2_000_000_000, source_time=1_000_000_000
+    )
+    extension.unlink()
+    native = SimpleNamespace(__file__=str(extension))
+    monkeypatch.setattr(accuracy_report, "ROOT", root)
+    monkeypatch.setattr(accuracy_report.importlib, "import_module", lambda _name: native)
+
+    _assert_native_setup_error(accuracy_report, capsys)
+
+
+def test_native_report_rejects_missing_extension_with_exit_two(
+    accuracy_report, monkeypatch, capsys
+):
+    def missing(_name):
+        raise ModuleNotFoundError("ppstats_native is not installed")
+
+    monkeypatch.setattr(accuracy_report.importlib, "import_module", missing)
+
+    _assert_native_setup_error(accuracy_report, capsys)
+
+
+def _report_result(*, passed, error=None, reason=None):
+    comparison = None if error is not None or passed else SimpleNamespace(reason=reason)
+    return SimpleNamespace(
+        error=error,
+        passed=passed,
+        worst_error=0.0 if passed else float("inf"),
+        comparison=comparison,
+    )
+
+
+def test_accuracy_report_rejects_missing_scipy_with_exit_two(
+    accuracy_report, monkeypatch, capsys
+):
+    monkeypatch.setattr(accuracy_report, "_modes", lambda _mode: [("interpreted", object())])
+
+    def missing_scipy(name):
+        if name == "scipy.stats":
+            raise ModuleNotFoundError("scipy is not installed")
+        return object()
+
+    monkeypatch.setattr(accuracy_report.importlib, "import_module", missing_scipy)
+
+    assert accuracy_report.main(["--reference", "scipy"]) == 2
+    error = capsys.readouterr().err
+    assert "numpy/scipy are unavailable" in error
+    assert "--reference hardcoded" in error
+
+
+def test_accuracy_report_returns_one_and_continues_after_numerical_failure(
+    accuracy_report, monkeypatch, capsys
+):
+    cases = ACCURACY_CASES[:2]
+    calls = []
+
+    def fake_run(case, _modules, *, source):
+        calls.append((case.name, source))
+        if case is cases[0]:
+            return _report_result(passed=False, reason="tolerance exceeded")
+        return _report_result(passed=True)
+
+    monkeypatch.setattr(accuracy_report, "ACCURACY_CASES", cases)
+    monkeypatch.setattr(accuracy_report, "_modes", lambda _mode: [("interpreted", object())])
+    monkeypatch.setattr(accuracy_report, "run_case", fake_run)
+
+    assert accuracy_report.main(["--reference", "hardcoded", "--mode", "interpreted"]) == 1
+    assert calls == [(cases[0].name, "hardcoded"), (cases[1].name, "hardcoded")]
+    output = capsys.readouterr().out
+    assert "FAIL (tolerance exceeded)" in output
+    assert f"{cases[1].name}\tinterpreted" in output
+    assert "\tPASS" in output
+
+
+def test_accuracy_report_returns_one_for_shape_failure(
+    accuracy_report, monkeypatch, capsys
+):
+    case = ACCURACY_CASES[0]
+    monkeypatch.setattr(accuracy_report, "ACCURACY_CASES", (case,))
+    monkeypatch.setattr(accuracy_report, "_modes", lambda _mode: [("interpreted", object())])
+    monkeypatch.setattr(
+        accuracy_report,
+        "run_case",
+        lambda _case, _modules, *, source: _report_result(
+            passed=False,
+            reason="shape mismatch: got (2,), reference (1, 2)",
+        ),
+    )
+
+    assert accuracy_report.main([]) == 1
+    assert "FAIL (shape mismatch" in capsys.readouterr().out
+
+
+def test_accuracy_report_returns_zero_on_success(accuracy_report, capsys):
+    assert accuracy_report.main(["--reference", "hardcoded", "--mode", "interpreted"]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == len(ACCURACY_CASES) + 1
+    assert all(line.endswith("\tPASS") for line in lines[1:])
+
+
+def test_accuracy_report_both_mode_emits_two_rows_per_case(
+    accuracy_report, monkeypatch, capsys
+):
+    cases = ACCURACY_CASES[:2]
+    monkeypatch.setattr(accuracy_report, "ACCURACY_CASES", cases)
+    monkeypatch.setattr(
+        accuracy_report,
+        "_modes",
+        lambda _mode: [("interpreted", object()), ("native", object())],
+    )
+    monkeypatch.setattr(
+        accuracy_report,
+        "run_case",
+        lambda _case, _modules, *, source: _report_result(passed=True),
+    )
+
+    assert accuracy_report.main(["--mode", "both"]) == 0
+
+    rows = capsys.readouterr().out.splitlines()[1:]
+    assert len(rows) == len(cases) * 2
+    for case in cases:
+        case_rows = [row for row in rows if row.startswith(f"{case.name}\t")]
+        assert [row.split("\t")[1] for row in case_rows] == ["interpreted", "native"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "RuntimeError: kernel exploded",
+        "reference RuntimeError: scipy adapter exploded",
+    ],
+)
+def test_accuracy_report_emits_actionable_error_rows_and_continues(
+    accuracy_report, monkeypatch, capsys, error
+):
+    cases = ACCURACY_CASES[:2]
+    calls = []
+
+    def fake_run(case, _modules, *, source):
+        calls.append(case.name)
+        if case is cases[0]:
+            return _report_result(passed=False, error=error)
+        return _report_result(passed=True)
+
+    monkeypatch.setattr(accuracy_report, "ACCURACY_CASES", cases)
+    monkeypatch.setattr(accuracy_report, "_modes", lambda _mode: [("interpreted", object())])
+    monkeypatch.setattr(accuracy_report, "run_case", fake_run)
+
+    assert accuracy_report.main([]) == 1
+    assert calls == [case.name for case in cases]
+    output = capsys.readouterr().out
+    assert f"ERROR ({error})" in output
+    assert f"{cases[1].name}\tinterpreted" in output
+    assert "\tPASS" in output

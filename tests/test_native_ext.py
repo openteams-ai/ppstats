@@ -17,23 +17,15 @@ import ppspecial
 
 np = pytest.importorskip("numpy")
 
-from ppstats import _descriptive as interp
-from ppstats import _distributions as dist_interp
+from _accuracy import ACCURACY_CASES, run_case
+import ppstats._descriptive as interp
+import ppstats._distributions as dist_interp
 
 cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 
 pytestmark = pytest.mark.skipif(cc is None, reason="No C compiler available")
 
-PUBLIC = [
-    "mean", "variance", "gmean", "hmean",
-    "moment", "skew", "kurtosis", "sem", "zscore",
-    "norm_pdf", "norm_cdf", "norm_ppf",
-    "logistic_pdf", "logistic_cdf", "logistic_ppf",
-    "expon_pdf", "expon_cdf", "expon_ppf",
-    "uniform_pdf", "uniform_cdf", "uniform_ppf",
-    "laplace_pdf", "laplace_cdf", "laplace_ppf",
-    "cauchy_pdf", "cauchy_cdf", "cauchy_ppf",
-]
+PUBLIC = [case.name for case in ACCURACY_CASES]
 
 
 @pytest.fixture(scope="module")
@@ -65,6 +57,12 @@ def test_all_public_gufuncs_registered(native):
     assert set(PUBLIC) <= registered
     for name in PUBLIC:
         assert isinstance(getattr(native, name), np.ufunc), name
+
+
+@pytest.mark.parametrize("case", ACCURACY_CASES, ids=lambda case: case.name)
+def test_native_matches_hardcoded_accuracy_case(native, case):
+    result = run_case(case, native, source="hardcoded")
+    assert result.passed, result.diagnostic
 
 
 # Sample batches: rows are independent reduction inputs.

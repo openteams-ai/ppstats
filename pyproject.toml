@@ -74,7 +74,9 @@ default = { solve-group = "default" }
 dev = { features = ["dev"], solve-group = "default" }
 
 [tool.pixi.tasks]
-test = { cmd = "pytest tests/", description = "Run the test suite (interpreted mode)." }
+test = { cmd = "pytest tests/", description = "Run interpreted, NumPy extension, and C ABI tests." }
 build-native = { cmd = "python scripts/build_native.py", description = "Compile each kernel module to a native shared library and report status." }
 build-prefix = { cmd = "python scripts/build_prefix.py", description = "Build the libppstats package-manager layout under dist/prefix." }
 build-ext = { cmd = "python scripts/build_ext.py", description = "Build ppstats_native, an importable NumPy-ufunc extension module." }
+accuracy-report = { cmd = "python scripts/accuracy_report.py --reference hardcoded --mode interpreted", description = "Report canonical baseline cases in interpreted mode." }
+accuracy-report-all = { cmd = "python scripts/accuracy_report.py --reference hardcoded --mode both", depends-on = ["build-ext"], description = "Build the local extension and report canonical baseline cases in both modes." }
