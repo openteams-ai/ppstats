@@ -73,6 +73,22 @@ pixi run -e dev build-prefix    # libppstats layout under dist/prefix
 pixi run -e dev build-ext       # ppstats_native, a NumPy-ufunc extension
 ```
 
+### Baseline accuracy report
+
+```bash
+pixi run -e dev accuracy-report       # hardcoded references, interpreted mode
+pixi run -e dev accuracy-report-all   # build-ext, then hardcoded interpreted + native
+
+# From an environment that already provides NumPy and SciPy:
+python scripts/accuracy_report.py --reference scipy --mode interpreted
+```
+
+The report covers one canonical baseline case per public kernel; it is not the
+final domain-wide accuracy table. Native report checks establish only that the
+extension is local/source-current by path and mtime. Use a fresh `build-ext`
+(the `accuracy-report-all` dependency) for authoritative validation. This
+reporting layer does not change Hatch or native packaging behavior.
+
 When `ppstats_native` is importable, `import ppstats` prefers the compiled
 gufuncs automatically (`ppstats.__native_available__`).
 
