@@ -112,10 +112,17 @@ Sub-slices (T2.1 first; T2.2/T2.3/T2.4 then parallelize; T2.6 closes):
   registry, comparator, and interpreted/native report for all public exports;
   this is the foundation for, not the completed domain-wide accuracy table.
   Default references are hardcoded and scipy-free; live scipy is lazy opt-in.
-- **T2.2 — Reduction edge cases** · `Ready`. Cover empty, single-element, ±0,
-  ±inf, and NaN cases for the nine descriptive kernels. Record values, warnings,
-  exceptions, and shapes before choosing guards; request signed-zero checking
-  only where sign is part of the case contract.
+- **T2.2 — Reduction edge cases** · `Active`. Empirical edge matrix complete for
+  the nine descriptive kernels (single-element, ±0, ±inf, NaN in any position,
+  constant): all agree across interpreted and compiled/native modes and match
+  scipy/numpy. The **only** cross-mode divergence is the empty input vector —
+  interpreted scalar reductions raise `ZeroDivisionError` while compiled/native
+  and scipy return NaN. `zscore`'s empty case is fixed now (early return, no NaN
+  needed); the scalar-empty NaN parity is gated on postpython #36 (fix in
+  [PR #43](https://github.com/openteams-ai/postpython/pull/43)) and is
+  documented and pinned in
+  [`docs/issues/ppstats-empty-vector-divergence.md`](docs/issues/ppstats-empty-vector-divergence.md).
+  No signed-zero divergence was found (numpy `mean([-0.0,-0.0])` is `+0.0`).
 - **T2.3 — Distribution edge cases / invalid params** · `Ready` (partly
   `Blocked` on #36). Cover `scale <= 0`, `q` outside `[0,1]`, NaN inputs, and
   ±inf x; resolve or explicitly pin the `scale = 0` mode divergence. Keep the

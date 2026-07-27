@@ -130,6 +130,62 @@ def test_constant_input_is_nan_in_both_modes(native):
         assert np.isnan(interp.kurtosis(const))
 
 
+EMPTY_SCALAR_REDUCTIONS = [
+    ("mean", ()),
+    ("variance", ()),
+    ("gmean", ()),
+    ("hmean", ()),
+    ("skew", ()),
+    ("kurtosis", ()),
+    ("moment", (2,)),
+    ("sem", (1,)),
+]
+
+
+@pytest.mark.parametrize(
+    "name,extra", EMPTY_SCALAR_REDUCTIONS, ids=[n for n, _ in EMPTY_SCALAR_REDUCTIONS]
+)
+def test_empty_scalar_reduction_is_nan(native, name, extra):
+    # Compiled/native divides by zero under IEEE rules and returns NaN,
+    # matching scipy where the interpreted kernel raises ZeroDivisionError.
+    # Documented in docs/issues/ppstats-empty-vector-divergence.md; the
+    # interpreted-side pins live in test_descriptive.py.
+    empty = np.asarray([], dtype=float)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        assert np.isnan(getattr(native, name)(empty, *extra))
+
+
+def test_empty_moment_order_zero_and_one_are_exact(native):
+    empty = np.asarray([], dtype=float)
+    assert native.moment(empty, 0) == 1.0
+    assert native.moment(empty, 1) == 0.0
+
+
+def test_empty_zscore_returns_empty_array(native):
+    # zscore's empty case is fixed on both sides now (early return);
+    # compiled returns an empty array like interpreted mode and scipy.
+    empty = np.asarray([], dtype=float)
+    out = native.zscore(empty, 0)
+    assert out.shape == (0,)
+
+
+def test_inf_nan_cross_mode_agreement(native):
+    # Representative non-finite propagation: compiled matches interpreted
+    # (and the scipy/numpy values recorded in test_descriptive.py).
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        posinf = np.array([np.inf, 1.0])
+        neginf = np.array([-np.inf, 1.0])
+        assert native.mean(posinf) == np.inf
+        assert np.isnan(native.variance(posinf))
+        assert np.isnan(native.gmean(neginf))
+        # Cross-mode: compiled agrees with the interpreted kernel.
+        assert native.mean(posinf) == interp.mean(posinf)
+        assert np.isnan(native.variance(posinf)) and np.isnan(interp.variance(posinf))
+        assert np.isnan(native.gmean(neginf)) and np.isnan(interp.gmean(neginf))
+
+
 DISTRIBUTION_CASES = [
     ("norm_pdf", np.array([-2.0, 0.0, 1.5]), 0.5, 2.0),
     ("norm_cdf", np.array([-2.0, 0.0, 1.5]), 0.5, 2.0),
