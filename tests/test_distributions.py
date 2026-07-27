@@ -10,7 +10,8 @@ behavior is covered by test_native_ext.py and test_native_abi.py.
 import math
 import pytest
 
-from _accuracy import compare
+from _accuracy import DISTRIBUTION_EDGE_CASES, compare, run_distribution_edge_case
+import ppstats._distributions as distributions
 from ppstats._distributions import (
     cauchy_cdf,
     cauchy_pdf,
@@ -150,10 +151,8 @@ class TestPpfEndpoints:
         [norm_ppf, logistic_ppf, laplace_ppf, cauchy_ppf],
     )
     def test_unbounded_endpoints_use_finite_sentinels(self, ppf):
-        lower = ppf(0.0, 0.5, 2.0)
-        upper = ppf(1.0, 0.5, 2.0)
-        assert math.isfinite(lower) and lower < -1e307
-        assert math.isfinite(upper) and upper > 1e307
+        assert ppf(0.0, 0.5, 2.0) == -1e308
+        assert ppf(1.0, 0.5, 2.0) == 1e308
 
     def test_exponential_and_uniform_endpoints(self):
         assert expon_ppf(0.0, 0.5, 2.0) == 0.5
@@ -214,3 +213,32 @@ class TestPpfOutOfRangeQ:
     def test_invalid_q_folds_to_endpoint_result(self, ppf):
         assert ppf(-0.5, 0.5, 2.0) == ppf(0.0, 0.5, 2.0)
         assert ppf(1.5, 0.5, 2.0) == ppf(1.0, 0.5, 2.0)
+
+
+@pytest.mark.parametrize(
+    "case", DISTRIBUTION_EDGE_CASES, ids=lambda case: case.case_id
+)
+def test_distribution_edge_matrix_interpreted(case):
+    diagnostic = run_distribution_edge_case(case, distributions, mode="interpreted")
+    assert diagnostic is None, diagnostic
+
+
+def test_ppf_nan_parameters_take_precedence_over_sentinel_branches():
+    # Each row is also in the shared matrix. Returning the existing NaN input
+    # is compile-safe, unlike manufacturing NaN for finite invalid inputs.
+    endpoint_cases = [
+        case for case in DISTRIBUTION_EDGE_CASES
+        if case.name.endswith("_ppf")
+        and case.inputs[0] in {
+            -0.0,
+            0.0,
+            1.0,
+            math.nextafter(0.0, -math.inf),
+            math.nextafter(1.0, math.inf),
+        }
+        and (math.isnan(case.inputs[1]) or math.isnan(case.inputs[2]))
+    ]
+    assert endpoint_cases
+    for case in endpoint_cases:
+        diagnostic = run_distribution_edge_case(case, distributions, mode="interpreted")
+        assert diagnostic is None, diagnostic

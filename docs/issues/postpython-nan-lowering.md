@@ -65,3 +65,19 @@ emission.
 elements — `out[0] = (a[i] - a[i]) / (a[i] - a[i])` — which lowers fine and
 matches interpreted-mode numpy semantics, but reads as a workaround. Tracked in
 ppstats' ROADMAP to revert once this lands.
+
+## T2.3 downstream impact
+
+Distribution kernels need a NaN or infinity value from otherwise finite input
+in three places: `scale <= 0`, finite PPF `q` outside `[0, 1]`, and the true
+unbounded PPF endpoint values. PyPI postpyc 0.3.0 cannot lower a `NAN`/`INF`
+constant, so ppstats must pin the observed behavior for those cases rather than
+manufacture a result through division by zero, invalid logs, bit casts, C
+injection, or native-only source paths.
+
+Returning an argument that is *already* NaN is not blocked: `isnan(q/loc/scale)`
+can run before a PPF endpoint guard and return that input directly. T2.3 uses
+that compile-safe ordering to propagate NaN through every endpoint and
+out-of-range branch. The remaining two-step work is: first release #36 in the
+minimum compiler; then switch finite invalid parameters to NaN and `±1e308`
+endpoint sentinels to true infinities in both execution modes.

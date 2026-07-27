@@ -17,7 +17,13 @@ import ppspecial
 
 np = pytest.importorskip("numpy")
 
-from _accuracy import ACCURACY_CASES, run_case
+from _accuracy import (
+    ACCURACY_CASES,
+    DISTRIBUTION_EDGE_CASES,
+    expected_outcomes_match,
+    run_case,
+    run_distribution_edge_case,
+)
 import ppstats._descriptive as interp
 import ppstats._distributions as dist_interp
 
@@ -236,3 +242,31 @@ def test_distribution_cdf_ppf_array_roundtrip(native):
         rtol=1e-13,
         atol=1e-13,
     )
+
+
+@pytest.mark.parametrize(
+    "case", DISTRIBUTION_EDGE_CASES, ids=lambda case: case.case_id
+)
+def test_distribution_edge_matrix_native(native, case):
+    with warnings.catch_warnings():
+        # The matrix asserts the resulting IEEE category/value explicitly.
+        warnings.simplefilter("ignore", RuntimeWarning)
+        diagnostic = run_distribution_edge_case(case, native, mode="native")
+    assert diagnostic is None, diagnostic
+
+
+def test_zero_scale_divergences_are_pinned_per_mode(native):
+    divergent = [
+        case for case in DISTRIBUTION_EDGE_CASES
+        if not expected_outcomes_match(case.interpreted, case.native)
+    ]
+    assert divergent
+    for case in divergent:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            native_diagnostic = run_distribution_edge_case(case, native, mode="native")
+        interpreted_diagnostic = run_distribution_edge_case(
+            case, dist_interp, mode="interpreted"
+        )
+        assert native_diagnostic is None, native_diagnostic
+        assert interpreted_diagnostic is None, interpreted_diagnostic

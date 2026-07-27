@@ -23,10 +23,12 @@ scipy 1.18.0 references to 1e-12 relative on the test grid.
 Domain conventions
 ------------------
 ``scale`` must be positive and PPF probabilities must lie in ``[0, 1]``.
-Invalid parameters are reserved for the compatibility-harness slice.  Until
-the compiler lowers IEEE infinity constants (postpython#36), unbounded PPF
-endpoints use finite sentinels of magnitude ``1e308``, matching ppspecial's
-current convention.  Uniform endpoints remain finite by definition.
+NaN inputs propagate, including through PPF endpoint branches. Invalid finite
+scales and finite out-of-range probabilities remain pinned compatibility debt:
+postpython#36 prevents compiling a source-level NaN result for those finite
+inputs. Until it is resolved, unbounded PPF endpoints use finite sentinels of
+magnitude ``1e308``, matching ppspecial's current convention. Uniform
+endpoints remain finite by definition.
 """
 
 from postyp import f64
@@ -63,6 +65,12 @@ def _unbounded_endpoint(q: f64) -> f64:
 @vectorize
 def norm_pdf(x: f64, loc: f64, scale: f64) -> f64:
     """Normal probability density with explicit location and scale."""
+    if isnan(x):
+        return x
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     z: f64 = (x - loc) / scale
     inv_sqrt_2pi: f64 = 0.3989422804014327
     return inv_sqrt_2pi * exp(-0.5 * z * z) / scale
@@ -71,12 +79,24 @@ def norm_pdf(x: f64, loc: f64, scale: f64) -> f64:
 @vectorize
 def norm_cdf(x: f64, loc: f64, scale: f64) -> f64:
     """Normal cumulative distribution via ppspecial.ndtr."""
+    if isnan(x):
+        return x
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     return ndtr((x - loc) / scale)
 
 
 @vectorize
 def norm_ppf(q: f64, loc: f64, scale: f64) -> f64:
     """Normal percent-point function via ppspecial.ndtri."""
+    if isnan(q):
+        return q
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     if q <= 0.0 or q >= 1.0:
         return _unbounded_endpoint(q)
     return loc + scale * ndtri(q)
@@ -85,6 +105,12 @@ def norm_ppf(q: f64, loc: f64, scale: f64) -> f64:
 @vectorize
 def logistic_pdf(x: f64, loc: f64, scale: f64) -> f64:
     """Logistic probability density with explicit location and scale."""
+    if isnan(x):
+        return x
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     z: f64 = (x - loc) / scale
     return expit(z) * expit(-z) / scale
 
@@ -92,12 +118,24 @@ def logistic_pdf(x: f64, loc: f64, scale: f64) -> f64:
 @vectorize
 def logistic_cdf(x: f64, loc: f64, scale: f64) -> f64:
     """Logistic cumulative distribution via ppspecial.expit."""
+    if isnan(x):
+        return x
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     return expit((x - loc) / scale)
 
 
 @vectorize
 def logistic_ppf(q: f64, loc: f64, scale: f64) -> f64:
     """Logistic percent-point function via ppspecial.logit."""
+    if isnan(q):
+        return q
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     if q <= 0.0 or q >= 1.0:
         return _unbounded_endpoint(q)
     return loc + scale * logit(q)
@@ -106,6 +144,12 @@ def logistic_ppf(q: f64, loc: f64, scale: f64) -> f64:
 @vectorize
 def expon_pdf(x: f64, loc: f64, scale: f64) -> f64:
     """Exponential probability density on ``x >= loc``."""
+    if isnan(x):
+        return x
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     if x < loc:
         return 0.0
     return exp(-(x - loc) / scale) / scale
@@ -114,6 +158,12 @@ def expon_pdf(x: f64, loc: f64, scale: f64) -> f64:
 @vectorize
 def expon_cdf(x: f64, loc: f64, scale: f64) -> f64:
     """Exponential cumulative distribution on ``x >= loc``."""
+    if isnan(x):
+        return x
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     if x < loc:
         return 0.0
     return -expm1(-(x - loc) / scale)
@@ -122,6 +172,12 @@ def expon_cdf(x: f64, loc: f64, scale: f64) -> f64:
 @vectorize
 def expon_ppf(q: f64, loc: f64, scale: f64) -> f64:
     """Exponential percent-point function."""
+    if isnan(q):
+        return q
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     if q <= 0.0:
         return loc
     if q >= 1.0:
@@ -132,6 +188,12 @@ def expon_ppf(q: f64, loc: f64, scale: f64) -> f64:
 @vectorize
 def uniform_pdf(x: f64, loc: f64, scale: f64) -> f64:
     """Uniform probability density on ``loc <= x <= loc + scale``."""
+    if isnan(x):
+        return x
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     # Standardize first (as scipy does): a support test written directly on
     # x compares False for NaN in any argument and would fall through to the
     # in-support density instead of propagating NaN.
@@ -146,6 +208,12 @@ def uniform_pdf(x: f64, loc: f64, scale: f64) -> f64:
 @vectorize
 def uniform_cdf(x: f64, loc: f64, scale: f64) -> f64:
     """Uniform cumulative distribution."""
+    if isnan(x):
+        return x
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     if x <= loc:
         return 0.0
     if x >= loc + scale:
@@ -156,6 +224,12 @@ def uniform_cdf(x: f64, loc: f64, scale: f64) -> f64:
 @vectorize
 def uniform_ppf(q: f64, loc: f64, scale: f64) -> f64:
     """Uniform percent-point function."""
+    if isnan(q):
+        return q
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     if q <= 0.0:
         return loc
     if q >= 1.0:
@@ -166,12 +240,24 @@ def uniform_ppf(q: f64, loc: f64, scale: f64) -> f64:
 @vectorize
 def laplace_pdf(x: f64, loc: f64, scale: f64) -> f64:
     """Laplace probability density with explicit location and scale."""
+    if isnan(x):
+        return x
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     return 0.5 * exp(-fabs((x - loc) / scale)) / scale
 
 
 @vectorize
 def laplace_cdf(x: f64, loc: f64, scale: f64) -> f64:
     """Laplace cumulative distribution."""
+    if isnan(x):
+        return x
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     z: f64 = (x - loc) / scale
     if z < 0.0:
         return 0.5 * exp(z)
@@ -181,6 +267,12 @@ def laplace_cdf(x: f64, loc: f64, scale: f64) -> f64:
 @vectorize
 def laplace_ppf(q: f64, loc: f64, scale: f64) -> f64:
     """Laplace percent-point function."""
+    if isnan(q):
+        return q
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     if q <= 0.0 or q >= 1.0:
         return _unbounded_endpoint(q)
     if q < 0.5:
@@ -191,6 +283,12 @@ def laplace_ppf(q: f64, loc: f64, scale: f64) -> f64:
 @vectorize
 def cauchy_pdf(x: f64, loc: f64, scale: f64) -> f64:
     """Cauchy probability density with explicit location and scale."""
+    if isnan(x):
+        return x
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     z: f64 = (x - loc) / scale
     return 1.0 / (PI * scale * (1.0 + z * z))
 
@@ -198,12 +296,24 @@ def cauchy_pdf(x: f64, loc: f64, scale: f64) -> f64:
 @vectorize
 def cauchy_cdf(x: f64, loc: f64, scale: f64) -> f64:
     """Cauchy cumulative distribution."""
+    if isnan(x):
+        return x
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     return 0.5 + atan((x - loc) / scale) / PI
 
 
 @vectorize
 def cauchy_ppf(q: f64, loc: f64, scale: f64) -> f64:
     """Cauchy percent-point function."""
+    if isnan(q):
+        return q
+    if isnan(loc):
+        return loc
+    if isnan(scale):
+        return scale
     if q <= 0.0 or q >= 1.0:
         return _unbounded_endpoint(q)
     return loc + scale * tan(PI * (q - 0.5))
