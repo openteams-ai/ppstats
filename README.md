@@ -68,10 +68,16 @@ The scalar distribution ufuncs run interpreted without numpy.
 ```bash
 pixi install -e dev
 pixi run -e dev test            # test suite (interpreted + compiled modes)
+pixi run -e dev build-dist      # pure Python wheel and source distribution
 pixi run -e dev build-native    # plain C shared library + header + manifest
 pixi run -e dev build-prefix    # libppstats layout under dist/prefix
 pixi run -e dev build-ext       # ppstats_native, a NumPy-ufunc extension
 ```
+
+Hatchling builds the Python distribution as a pure wheel and source archive;
+the expected wheel tag is `py3-none-any`. The native library and extension are
+explicit, separate build outputs, and installing `ppstats` never compiles native
+code.
 
 ### Baseline accuracy report
 
