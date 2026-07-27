@@ -53,9 +53,15 @@ dense grid, `<1.2e-7` for the CDF and `~2.5e-7 * scale` for the PPF.
 Reference cases pass at `2e-7` relative, but near `norm_ppf`'s zero
 crossing (`q = ndtr(-loc/scale)`) relative error is unbounded — compare
 with `atol + rtol*|ref|`, never pure rtol. Other distribution kernels
-match SciPy references to `1e-12` relative on the test grid. Scales must
-be positive. Until POST Python lowers IEEE infinity constants, unbounded PPF
-endpoints use finite `±1e308` sentinels.
+match SciPy references to `1e-12` relative on the test grid. `scale > 0` is
+the valid domain. Invalid-scale behavior is deliberately pinned but is not yet
+SciPy-compatible; finite out-of-range PPF `q` values temporarily fold to the
+corresponding endpoint result. Valid unbounded PPF endpoints use exact
+`±1e308` sentinels until POST Python can lower IEEE infinity constants. NaN
+inputs propagate, including through PPF endpoint branches; PDFs tend to `0`
+and CDFs to `0`/`1` at infinite `x`. See
+[`docs/issues/ppstats-distribution-invalid-domain.md`](docs/issues/ppstats-distribution-invalid-domain.md)
+for the full pinned matrix and #36 follow-up.
 
 NumPy is an optional extra (`ppstats[numpy]`), but interpreted execution of
 the descriptive **reduction** gufuncs currently requires it: postpyc 0.3.0's

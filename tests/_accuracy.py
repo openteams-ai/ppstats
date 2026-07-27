@@ -15,6 +15,9 @@ import importlib
 import math
 from typing import Any
 
+from _distribution_edge_registry import EDGE_ROWS
+from scripts.distribution_edge_probe import ProbeInput, float_from_token
+
 
 GENERAL_RTOL = 1e-12
 GENERAL_ATOL = 1e-14
@@ -467,3 +470,193 @@ def run_case(
         check_signed_zero=case.check_signed_zero,
     )
     return CaseResult(case, source, got, expected, comparison)
+
+
+@dataclass(frozen=True)
+class ExpectedOutcome:
+    """A non-finite, exact-value, or exception expectation for an edge case."""
+
+    kind: str
+    value: float | None = None
+    exception_type: type[BaseException] | None = None
+
+    def describe(self) -> str:
+        if self.kind == "raises":
+            assert self.exception_type is not None
+            return f"raises {self.exception_type.__name__}"
+        if self.kind == "value":
+            return repr(self.value)
+        return self.kind
+
+
+@dataclass(frozen=True)
+class DistributionEdgeCase:
+    """A pinned distribution-domain outcome in both ppstats execution modes."""
+
+    case_id: str
+    name: str
+    inputs: tuple[float, float, float]
+    reference_call: str
+    scipy: ExpectedOutcome
+    interpreted: ExpectedOutcome
+    native: ExpectedOutcome
+    blocker: str | None = None
+
+
+def _value(value: float) -> ExpectedOutcome:
+    return ExpectedOutcome("value", value=value)
+
+
+NAN_OUTCOME = ExpectedOutcome("nan")
+POS_INF_OUTCOME = ExpectedOutcome("+inf")
+NEG_INF_OUTCOME = ExpectedOutcome("-inf")
+ZERO_DIVISION_OUTCOME = ExpectedOutcome("raises", exception_type=ZeroDivisionError)
+
+
+def _outcome_matches(got: Any, expected: ExpectedOutcome) -> bool:
+    if expected.kind == "value":
+        if got != expected.value:
+            return False
+        if got == 0.0:
+            assert expected.value is not None
+            return math.copysign(1.0, float(got)) == math.copysign(1.0, expected.value)
+        return True
+    if expected.kind == "nan":
+        return _is_nan(got)
+    if expected.kind == "+inf":
+        return got == math.inf
+    if expected.kind == "-inf":
+        return got == -math.inf
+    raise AssertionError(f"unsupported outcome kind {expected.kind!r}")
+
+
+def expected_outcomes_match(got: ExpectedOutcome, expected: ExpectedOutcome) -> bool:
+    """Compare two outcomes, retaining the sign of a zero-valued result."""
+
+    if got.kind != expected.kind:
+        return False
+    if got.kind == "raises":
+        return got.exception_type is expected.exception_type
+    if got.kind != "value":
+        return True
+    assert got.value is not None
+    return _outcome_matches(got.value, expected)
+
+
+def run_distribution_edge_case(
+    case: DistributionEdgeCase, module: Any, *, mode: str
+) -> str | None:
+    """Return actionable diagnostics, or ``None`` when a pinned edge case passes."""
+
+    expected = getattr(case, mode)
+    try:
+        got = getattr(module, case.name)(*case.inputs)
+    except Exception as exc:
+        if expected.kind == "raises" and isinstance(exc, expected.exception_type):
+            return None
+        blocker = f" ({case.blocker})" if case.blocker else ""
+        return (
+            f"{case.case_id} [{mode}] {case.name}{case.inputs}: expected "
+            f"{expected.describe()}, got raises {type(exc).__name__}: {exc}{blocker}"
+        )
+    if expected.kind == "raises" or not _outcome_matches(got, expected):
+        blocker = f" ({case.blocker})" if case.blocker else ""
+        return (
+            f"{case.case_id} [{mode}] {case.name}{case.inputs}: expected "
+            f"{expected.describe()}, got {got!r}{blocker}"
+        )
+    return None
+
+
+def scipy_distribution_edge_outcome(case: DistributionEdgeCase) -> ExpectedOutcome:
+    """Evaluate the optional live SciPy reference without changing default imports."""
+
+    _np = importlib.import_module("numpy")
+    stats = importlib.import_module("scipy.stats")
+    family, method = case.name.rsplit("_", 1)
+    try:
+        got = getattr(getattr(stats, family), method)(
+            case.inputs[0], loc=case.inputs[1], scale=case.inputs[2]
+        )
+    except Exception as exc:
+        return ExpectedOutcome("raises", exception_type=type(exc))
+    if _is_nan(got):
+        return NAN_OUTCOME
+    if got == math.inf:
+        return POS_INF_OUTCOME
+    if got == -math.inf:
+        return NEG_INF_OUTCOME
+    return _value(float(got))
+
+
+_FAMILIES = ("norm", "logistic", "expon", "uniform", "laplace", "cauchy")
+_PDF_CDF = tuple(f"{family}_{method}" for family in _FAMILIES for method in ("pdf", "cdf"))
+_PPFS = tuple(f"{family}_ppf" for family in _FAMILIES)
+_SCALE_BLOCKER = "postpython#36: finite invalid scale cannot compile to NaN"
+_Q_BLOCKER = "postpython#36: finite out-of-range q cannot compile to NaN"
+_ENDPOINT_BLOCKER = "postpython#36: true infinity endpoint unavailable"
+
+
+def _scipy_call(name: str, inputs: tuple[float, float, float]) -> str:
+    def argument(value: float) -> str:
+        if _is_nan(value):
+            return "float('nan')"
+        if value == math.inf:
+            return "float('inf')"
+        if value == -math.inf:
+            return "-float('inf')"
+        if value == 0.0 and math.copysign(1.0, value) < 0.0:
+            return "-0.0"
+        return repr(value)
+
+    family, method = name.rsplit("_", 1)
+    value, loc, scale = inputs
+    return (
+        f"scipy.stats.{family}.{method}({argument(value)}, "
+        f"loc={argument(loc)}, scale={argument(scale)})"
+    )
+
+
+def _edge(
+    case_id: str,
+    name: str,
+    inputs: tuple[float, float, float],
+    scipy: ExpectedOutcome,
+    interpreted: ExpectedOutcome,
+    native: ExpectedOutcome,
+    blocker: str | None = None,
+) -> DistributionEdgeCase:
+    return DistributionEdgeCase(
+        case_id, name, inputs, _scipy_call(name, inputs), scipy, interpreted, native, blocker
+    )
+
+
+def _build_distribution_edge_cases() -> tuple[DistributionEdgeCase, ...]:
+    """Decode the checked-in, role-derived probe artifact without SciPy."""
+
+    def outcome(encoded: tuple[str, str | None]) -> ExpectedOutcome:
+        kind, payload = encoded
+        if kind == "nan":
+            return NAN_OUTCOME
+        if kind == "+inf":
+            return POS_INF_OUTCOME
+        if kind == "-inf":
+            return NEG_INF_OUTCOME
+        if kind == "raises":
+            exceptions = {"ZeroDivisionError": ZeroDivisionError}
+            return ExpectedOutcome("raises", exception_type=exceptions[payload])
+        assert kind == "value" and payload is not None
+        return _value(float_from_token(payload))
+
+    cases = []
+    for name, tokens, scipy, interpreted, native, blocker in EDGE_ROWS:
+        inputs = tuple(float_from_token(token) for token in tokens)
+        probe_input = ProbeInput(name, inputs)
+        cases.append(_edge(
+            probe_input.case_id, name, inputs, outcome(scipy), outcome(interpreted),
+            outcome(native), blocker,
+        ))
+    return tuple(cases)
+
+
+DISTRIBUTION_EDGE_CASES = _build_distribution_edge_cases()

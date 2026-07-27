@@ -156,17 +156,53 @@ build.
 
 ## T2.3 — Distribution edge cases and invalid parameters
 
-**Status:** `Ready` after T2.1; partly `Blocked` on #36
+**Status:** `Active`; parity partly `Blocked` on #36
 
 **Goal:** define and pin the compatibility boundary for the 18 distribution
 kernels.
 
-- Cover `scale <= 0`, `q` outside `[0, 1]`, NaN in `x`/`loc`/`scale`, and
-  `±inf x`.
-- Resolve or explicitly document the `scale = 0` interpreted/compiled
-  divergence.
-- Keep out-of-range `q` and NaN-at-sentinel behavior documented and pinned until
-  #36 permits the true IEEE NaN/∞ result; do not force an unrelated workaround.
+**Findings.** The committed role-derived probe
+[`scripts/distribution_edge_probe.py`](../scripts/distribution_edge_probe.py)
+crosses every kernel with all 6 locations and 8 scales. For every `(loc,
+scale)` it uses signed zero, infinities, NaN, `loc`, `nextafter` neighbors of
+`loc`, and (for every PDF/CDF) `nextafter` neighbors of `loc + scale`; PPFs
+also use both signed zeros, both endpoints, their inside/outside neighbors,
+infinities, and NaN. The resulting 7,272 pins are 12 × 342 PDF/CDF inputs plus
+6 × 528 PPF inputs. All NaN arguments propagate, including `loc`/`scale` at
+PPF endpoint and out-of-range branches. There are 590 per-mode differences,
+all zero-scale PDF/CDF arithmetic paths: ordinary Python raises
+`ZeroDivisionError`; compiled C returns the observed IEEE result. This includes
+two exponential `-inf` rows (`expon_pdf` and `expon_cdf` with `scale=-0.0` and
+`x > loc`). The shared compatibility registry pins each mode independently; it
+never compares native with interpreted blindly.
+
+**Two-step resolution.**
+
+1. **Now (T2.3):** retain the existing finite invalid-scale and out-of-range
+   behavior as explicit compatibility pins, add compile-safe `isnan` guards
+   before every PPF endpoint branch, and document the exact `±1e308` sentinel
+   policy. This restores NaN propagation without manufacturing a NaN.
+2. **Later (after a released minimum compiler contains #36):** return NaN for
+   every finite `scale <= 0` and finite `q` outside `[0, 1]`, then replace
+   unbounded endpoint sentinels with true infinities. Do not take that step
+   based solely on an unreleased upstream compiler lane.
+
+Both required lanes are verified against ppspecial 0.1.2 (`435ecfe`): lane 1
+with postpyc 0.3.0 from PyPI, and lane 2 with upstream postpython `main` at
+`13bcf303dac44a6f93c60d0d77acc900cf1f6335`, where local `main`, `origin/main`,
+and live GitHub `main` all reconcile and a detached worktree at that SHA was
+built fresh. Each lane passes the full edge suite, compiles via
+`build_native.py` and `build_ext.py` (27 ufuncs), and passes the baseline
+accuracy report in both interpreted and native modes. The registry-derived
+count is 7,272 hardcoded SciPy outcomes; live SciPy 1.18.0 re-evaluates them
+with strict signed-zero comparison at 0 artifact mismatches and 0 evaluation
+errors. Against SciPy, the pinned ppstats behavior differs on 3,214
+interpreted rows and 2,874 native rows: 3,035 and 2,695 respectively carry a
+`blocker` and are invalid-domain #36 debt. The remaining 179 (the same set in
+both modes) violate no published tolerance, but the "valid-domain" label
+applies to only 87 of them — 92 have non-finite `loc`/`scale` and are untagged
+debt of the same #36 family, and 12 of the 87 are pure signed-zero differences
+rather than endpoint sentinels or approximation error.
 
 ## T2.4 — Long-vector summation decision
 

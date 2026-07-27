@@ -14,11 +14,24 @@ import pytest
 
 from _accuracy import (
     ACCURACY_CASES,
+    DISTRIBUTION_EDGE_CASES,
     AccuracyCase,
+    ExpectedOutcome,
     ReferenceUnavailable,
     compare,
+    expected_outcomes_match,
     reference_for,
     run_case,
+    run_distribution_edge_case,
+    scipy_distribution_edge_outcome,
+)
+from scripts.distribution_edge_probe import (
+    LOCS,
+    PPF_QS,
+    SCALES,
+    exhaustive_inputs,
+    float_token,
+    x_values,
 )
 
 
@@ -279,6 +292,92 @@ def test_run_case_accepts_one_native_style_module():
 
     assert result.passed
     assert result.error is None
+
+
+def test_distribution_edge_registry_has_required_domain_coverage():
+    assert tuple(float_token(value) for value in SCALES) == (
+        "-inf", "-0x1.0000000000000p+1", "-0.0", "+0.0",
+        "0x1.56e1fc2f8f359p-997", "0x1.0000000000000p+1", "+inf", "nan",
+    )
+    assert tuple(float_token(value) for value in LOCS) == (
+        "-inf", "-0.0", "+0.0", "0x1.0000000000000p-1", "+inf", "nan",
+    )
+    assert tuple(float_token(value) for value in PPF_QS) == (
+        "-inf", "-0x0.0000000000001p-1022", "-0.0", "+0.0",
+        "0x0.0000000000001p-1022", "0x1.0000000000000p-1",
+        "0x1.fffffffffffffp-1", "0x1.0000000000000p+0",
+        "0x1.0000000000001p+0", "+inf", "nan",
+    )
+    for loc in LOCS:
+        for scale in SCALES:
+            tokens = {float_token(value) for value in x_values(loc, scale)}
+            upper = loc + scale
+            assert {
+                "-inf", "+inf", "nan", "-0.0", "+0.0", float_token(loc),
+                float_token(math.nextafter(loc, -math.inf)),
+                float_token(math.nextafter(loc, math.inf)),
+                float_token(math.nextafter(upper, -math.inf)), float_token(upper),
+                float_token(math.nextafter(upper, math.inf)),
+            } <= tokens
+
+    generated = exhaustive_inputs()
+    expected_keys = {case.key for case in generated}
+    actual_keys = {
+        (case.name, tuple(float_token(value) for value in case.inputs))
+        for case in DISTRIBUTION_EDGE_CASES
+    }
+
+    # The artifact must be the entire role-derived probe, not a hand-picked
+    # representative matrix. Equality also catches a narrowed generator until
+    # the probe has deliberately regenerated the checked-in artifact.
+    assert actual_keys == expected_keys
+    assert len(DISTRIBUTION_EDGE_CASES) == len(generated) == len(actual_keys)
+
+    for expected in (case.key for case in generated):
+        assert expected in actual_keys
+
+    for case in DISTRIBUTION_EDGE_CASES:
+        for outcome in (case.scipy, case.interpreted, case.native):
+            assert not (
+                outcome.kind == "value" and outcome.value in {math.inf, -math.inf}
+            ), case.case_id
+
+
+def test_distribution_edge_diagnostics_distinguish_exception_from_value():
+    case = next(
+        case for case in DISTRIBUTION_EDGE_CASES
+        if case.interpreted.kind == "raises" and case.native.kind != "raises"
+    )
+    module = SimpleNamespace(**{case.name: lambda *_args: 0.0})
+    diagnostic = run_distribution_edge_case(case, module, mode="interpreted")
+    assert diagnostic is not None
+    assert case.case_id in diagnostic
+    assert "expected raises ZeroDivisionError" in diagnostic
+    assert case.inputs.__repr__() in diagnostic
+
+
+def test_distribution_edge_hardcoded_path_does_not_import_scipy(monkeypatch):
+    case = DISTRIBUTION_EDGE_CASES[0]
+    attempted = []
+    real_import = builtins.__import__
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "scipy" or name.startswith("scipy."):
+            attempted.append(name)
+            raise AssertionError("hardcoded edge path imported scipy")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    module = SimpleNamespace(**{case.name: lambda *_args: -0.19947114020071635})
+    run_distribution_edge_case(case, module, mode="interpreted")
+    assert attempted == []
+
+
+def test_live_scipy_edge_adapter_matches_hardcoded_rows_when_available():
+    pytest.importorskip("scipy")
+    for case in DISTRIBUTION_EDGE_CASES:
+        live = scipy_distribution_edge_outcome(case)
+        assert expected_outcomes_match(live, case.scipy), f"{case.case_id}: {case.reference_call}"
 
 
 def test_run_case_returns_execution_diagnostics_instead_of_raising():

@@ -216,3 +216,47 @@ scipy in both modes under an `atol + rtol*|ref|` comparison.
   existing summation decision), `norm_ppf` 0.7× (scipy's ndtri is faster
   *and* ~1e-9-accurate; candidate ppspecial upstream: AS241-style ndtri),
   `gmean` 0.8× at small batches.
+
+## T2.3 distribution edge findings (2026-07-27)
+
+- The committed role-derived probe in `scripts/distribution_edge_probe.py`
+  produces 7,272 rows: 12 PDF/CDF kernels × 342 branch-straddling inputs and
+  6 PPF kernels × 528 `(q, loc, scale)` inputs. It crosses all 6 locations and
+  8 scales; x values include signed zero, infinities, NaN, `loc`, and
+  `nextafter` neighbors of `loc` and `loc + scale`; PPF q values include both
+  signed zeros, endpoints, their inside/outside neighbors, infinities, and
+  NaN. Its strict signed-zero comparator derives 590 cross-mode differences,
+  all `scale=-0.0/+0.0` PDF/CDF rows. Interpreted Python raises
+  `ZeroDivisionError` where compiled C returns the observed IEEE result,
+  including two exponential `-inf` rows.
+- Added `isnan(x/loc/scale)` guards before every PDF/CDF support branch and
+  `isnan(q/loc/scale)` guards before every PPF endpoint condition. Each is
+  compile-safe because it returns an input that is already NaN. Finite invalid
+  scale and out-of-range q remain explicit #36 pins; valid unbounded endpoints
+  remain exact `±1e308` sentinels.
+- Verification provenance, both required lanes (2026-07-27), against
+  ppspecial 0.1.2 at `435ecfe05761c8e192e977b562ea8fdc5f90c1fc`:
+  - **Lane 1** — postpyc 0.3.0 from PyPI (`direct_url.json` absent).
+  - **Lane 2** — upstream postpython `main` at
+    `13bcf303dac44a6f93c60d0d77acc900cf1f6335`. Local `main`, `origin/main`,
+    and live GitHub `main` (`git ls-remote`) all resolve to that SHA. Verified
+    from a detached worktree at that commit, pip-installed over the dev env, with
+    `postpyc.__file__` asserted to resolve inside the worktree. Note the
+    workspace submodule's own detached `HEAD` is `661e5f2`, which is **not**
+    `main` and was therefore not used as provenance.
+  - Both lanes: the full 7,272-row edge matrix passes in each mode;
+    `build_native.py` compiles
+    `_descriptive`, `_distributions`, package, header, manifest;
+    `build_ext.py` registers 27 ufuncs; `accuracy_report.py` passes in
+    interpreted and native modes.
+  - Live SciPy cross-check: all 7,272 hardcoded SciPy expectations in
+    `DISTRIBUTION_EDGE_CASES` re-evaluate against SciPy 1.18.0 with strict
+    signed-zero comparison: 0 artifact mismatches and 0 evaluation errors.
+    Strict comparison differs from SciPy on 3,214 interpreted rows and 2,874
+    native rows: 3,035 and 2,695 carry a `blocker` and are invalid-domain #36
+    debt. The remaining 179 (same set in both modes) violate no published
+    tolerance, but only 87 are genuinely valid-domain — 92 have non-finite
+    `loc`/`scale` and are untagged debt of the same #36 family, and 12 of the
+    valid-domain 87 are pure signed-zero differences rather than endpoint
+    sentinels or approximation error.
+  See `docs/issues/ppstats-distribution-invalid-domain.md` for the matrix.

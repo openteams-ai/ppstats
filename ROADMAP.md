@@ -123,10 +123,28 @@ Sub-slices (T2.1 first; T2.2/T2.3/T2.4 then parallelize; T2.6 closes):
   documented and pinned in
   [`docs/issues/ppstats-empty-vector-divergence.md`](docs/issues/ppstats-empty-vector-divergence.md).
   No signed-zero divergence was found (numpy `mean([-0.0,-0.0])` is `+0.0`).
-- **T2.3 — Distribution edge cases / invalid params** · `Ready` (partly
-  `Blocked` on #36). Cover `scale <= 0`, `q` outside `[0,1]`, NaN inputs, and
-  ±inf x; resolve or explicitly pin the `scale = 0` mode divergence. Keep the
-  ±1e308 endpoint behavior documented until #36 permits true NaN/∞ results.
+- **T2.3 — Distribution edge cases / invalid params** · `Active` (matrix pinned;
+  parity blocked on #36). The PyPI postpyc 0.3.0 matrix covers all 18 kernels:
+  invalid scale, signed zero, PPF bounds, NaN arguments, and infinite `x`.
+  NaN PPF arguments now propagate before sentinel branches in both modes.
+  Finite-invalid scale and out-of-range `q` remain pinned debt; zero-scale
+  PDF/CDF paths explicitly diverge (interpreted `ZeroDivisionError`, native
+  IEEE result). Unbounded valid endpoints remain exact `±1e308` sentinels.
+  See [`docs/issues/ppstats-distribution-invalid-domain.md`](docs/issues/ppstats-distribution-invalid-domain.md).
+  Both required lanes verified against ppspecial 0.1.2 (`435ecfe`): lane 1 with
+  postpyc 0.3.0 from PyPI, lane 2 with upstream postpython `main` at
+  `13bcf303dac44a6f93c60d0d77acc900cf1f6335` (local `main`, `origin/main`, and
+  live GitHub `main` all reconcile to that SHA; a detached worktree at it was
+  built fresh). The committed exhaustive probe spans 7,272 pins (12 × 342
+  PDF/CDF plus 6 × 528 PPF), including all location/scale infinities, both
+  uniform boundaries, `inf x` with invalid scale, and signed-zero equality.
+  Both lanes pass the full matrix, compile `build-native` and `build-ext` (27
+  ufuncs), and pass the baseline accuracy reports. Live SciPy 1.18.0 validates
+  all 7,272 hardcoded reference outcomes under strict signed-zero comparison
+  (0 artifact mismatches; 3,214 interpreted and 2,874 native strict
+  divergences from SciPy: 3,035/2,695 blocker-tagged invalid-domain #36 rows,
+  plus 179 shared rows within published tolerances — 92 of those have
+  non-finite `loc`/`scale` and only 87 are genuinely valid-domain).
 - **T2.4 — Long-vector summation decision** · `Ready` (may split). Compare
   Neumaier and pairwise strategies for `_mean`/`_sumsq`; record accuracy/perf
   tradeoffs and file any recursion/workspace compiler gap upstream.
