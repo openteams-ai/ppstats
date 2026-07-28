@@ -145,9 +145,29 @@ Sub-slices (T2.1 first; T2.2/T2.3/T2.4 then parallelize; T2.6 closes):
   divergences from SciPy: 3,035/2,695 blocker-tagged invalid-domain #36 rows,
   plus 179 shared rows within published tolerances — 92 of those have
   non-finite `loc`/`scale` and only 87 are genuinely valid-domain).
-- **T2.4 — Long-vector summation decision** · `Ready` (may split). Compare
-  Neumaier and pairwise strategies for `_mean`/`_sumsq`; record accuracy/perf
-  tradeoffs and file any recursion/workspace compiler gap upstream.
+- **T2.4 — Long-vector summation decision** · `Active` (split into a/b/c).
+  Decision recorded in
+  [`docs/target-2-summation-decision.md`](docs/target-2-summation-decision.md),
+  resting on the capability and accuracy evidence in
+  [`docs/target-2-summation-capabilities.md`](docs/target-2-summation-capabilities.md):
+  **guarded Neumaier for `_mean`, recursive blocked pairwise for `_sumsq`**. The
+  helpers share a slice but not an algorithm — `_mean` sums signed input and is
+  exposed to cancellation, while `_sumsq`'s squared-deviation terms are
+  nonnegative and gain nothing from per-element compensation. Measured against
+  exact `Fraction` sums, naive summation's `O(n·ε)` growth is confirmed
+  (1.55e-16 at n=1e3 → 7.12e-14 at n=1e6); both alternatives hold constant. On
+  the adversarial case `[1e16] + [1.0]*10000 + [-1e16]` Neumaier is exact where
+  pairwise loses 6.0, which is why it is a *selection gate* for `_mean` rather
+  than a diagnostic. Compensated summation must skip its correction when the
+  running sum is non-finite — unguarded Neumaier returns NaN for
+  `sum([1.0, inf])` and would have broken the T2.2 infinity pins; `isfinite`
+  lowers correctly, so #36's `NAN`/`INF` constants are not needed. Self-recursion,
+  dynamic two-bound `range`, and `while` all lower; **local array workspaces do
+  not and cannot** (numpy is not ingestible by POST), which rules out bottom-up,
+  streaming-carry, and interval-stack pairwise — filed as
+  [`docs/issues/postpython-local-array-workspaces.md`](docs/issues/postpython-local-array-workspaces.md).
+  Regression-vs-naive and absolute-gap-vs-numpy are tracked as two separate
+  numbers; the second is the actual goal and the first must not stand in for it.
 - **T2.5 — `norm_ppf`/`ndtri` accuracy** · `Blocked`, coordinated with
   ppspecial and optional in T2. ppstats re-verifies after an upstream `ndtri`
   improvement; do not weaken the current absolute envelope meanwhile.
