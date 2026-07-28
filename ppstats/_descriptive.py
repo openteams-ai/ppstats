@@ -29,9 +29,12 @@ and used as building blocks throughout.
 Algorithms
 ----------
 Definitional formulas with two-pass central moments (mean first, then
-deviations) and naive left-to-right summation; worst-case rounding
-grows O(n·ε) with vector length. skew and kurtosis accumulate their
-second/third/fourth powers in a single deviation pass.
+deviations). ``_mean`` uses guarded Neumaier compensated summation, scanning
+every element and returning its primary sum directly when that sum is
+non-finite (so opposite infinities still produce NaN). ``_sumsq`` uses
+recursive blocked pairwise summation of its non-negative squared deviations.
+skew and kurtosis accumulate their second/third/fourth powers in a single
+deviation pass.
 
 Domain behavior
 ---------------
@@ -45,28 +48,62 @@ cannot yet lower ``postpyc.math.NAN`` (upstream issue; see ROADMAP).
 
 from postyp import Array, Float64, Int64
 from postpyc import guvectorize
-from postpyc.math import exp, log, sqrt
+from postpyc.math import exp, fabs, isfinite, log, sqrt
 
 
 # ---------------------------------------------------------------------------
 # Shared helpers (plain POST functions, compiled with the kernels)
 # ---------------------------------------------------------------------------
 
+_SUMSQ_PAIRWISE_CUTOFF = 64
+
+
+def _neumaier_sum(a: Array[Float64]) -> Float64:
+    """Guarded Neumaier sum of a 1-D view."""
+    s: Float64 = 0.0
+    c: Float64 = 0.0
+    for i in range(len(a)):
+        x: Float64 = a[i]
+        t: Float64 = s + x
+        if fabs(s) >= fabs(x):
+            c += (s - t) + x
+        else:
+            c += (x - t) + s
+        s = t
+    # Do not return early when s becomes infinite: a later opposite infinity
+    # must still make the primary sum NaN.  The correction itself is undefined
+    # around infinities, so it is only applied to a finite final primary sum.
+    if not isfinite(s):
+        return s
+    return s + c
+
+
 def _mean(a: Array[Float64]) -> Float64:
     """Arithmetic mean of a 1-D view."""
-    acc: Float64 = 0.0
-    for i in range(len(a)):
-        acc += a[i]
-    return acc / len(a)
+    return _neumaier_sum(a) / len(a)
+
+
+def _sumsq_pairwise(
+    a: Array[Float64], m: Float64, lo: Int64, hi: Int64
+) -> Float64:
+    """Blocked pairwise sum of squared deviations over ``[lo, hi)``."""
+    if hi - lo <= _SUMSQ_PAIRWISE_CUTOFF:
+        acc: Float64 = 0.0
+        for i in range(lo, hi):
+            # Reverse only the local leaf order.  The recursive tree remains
+            # left/right pairwise, while this retains low-order terms when a
+            # leaf containing a large squared deviation is encountered.
+            j: Int64 = hi - 1 - (i - lo)
+            d: Float64 = a[j] - m
+            acc += d * d
+        return acc
+    mid: Int64 = lo + (hi - lo) // 2
+    return _sumsq_pairwise(a, m, lo, mid) + _sumsq_pairwise(a, m, mid, hi)
 
 
 def _sumsq(a: Array[Float64], m: Float64) -> Float64:
     """Sum of squared deviations from m."""
-    acc: Float64 = 0.0
-    for i in range(len(a)):
-        d: Float64 = a[i] - m
-        acc += d * d
-    return acc
+    return _sumsq_pairwise(a, m, 0, len(a))
 
 
 # ---------------------------------------------------------------------------
