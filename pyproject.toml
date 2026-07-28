@@ -50,6 +50,12 @@ include = ["ppstats", "tests", "scripts", "docs", "README.md", "ROADMAP.md", "py
 [tool.hatch.metadata]
 allow-direct-references = true
 
+[tool.pytest.ini_options]
+addopts = "-m 'not long_vector'"
+markers = [
+    "long_vector: exact n=1e6 summation contracts; opt in with -m long_vector",
+]
+
 # ─── Pixi ────────────────────────────────────────────────────────────────────
 # `pixi install -e dev` then `pixi run -e dev test` / `pixi run -e dev build-native`.
 
@@ -78,9 +84,13 @@ dev = { features = ["dev"], solve-group = "default" }
 
 [tool.pixi.tasks]
 test = { cmd = "pytest tests/", description = "Run interpreted, NumPy extension, and C ABI tests." }
+test-long = { cmd = "pytest tests/ -m long_vector", description = "Run the opt-in n=1e6 long-vector summation contracts." }
+test-all = { cmd = "python -c \"pass\"", depends-on = ["test", "test-long"], description = "Run both routine and opt-in long-vector tests." }
 build-dist = { cmd = "python -m build", description = "Build the source-only Python wheel and sdist." }
 build-native = { cmd = "python scripts/build_native.py", description = "Compile each kernel module to a native shared library and report status." }
 build-prefix = { cmd = "python scripts/build_prefix.py", description = "Build the libppstats package-manager layout under dist/prefix." }
 build-ext = { cmd = "python scripts/build_ext.py", description = "Build ppstats_native, an importable NumPy-ufunc extension module." }
 accuracy-report = { cmd = "python scripts/accuracy_report.py --reference hardcoded --mode interpreted", description = "Report canonical baseline cases in interpreted mode." }
 accuracy-report-all = { cmd = "python scripts/accuracy_report.py --reference hardcoded --mode both", depends-on = ["build-ext"], description = "Build the local extension and report canonical baseline cases in both modes." }
+summation-report = { cmd = "python scripts/summation_report.py --mode interpreted", description = "Report T2.4b exact and compatibility summation contracts in interpreted mode." }
+summation-report-all = { cmd = "python scripts/summation_report.py --mode both", depends-on = ["build-ext"], description = "Build the local extension and report T2.4b summation contracts in both modes." }

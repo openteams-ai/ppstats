@@ -29,9 +29,14 @@ and used as building blocks throughout.
 Algorithms
 ----------
 Definitional formulas with two-pass central moments (mean first, then
-deviations) and naive left-to-right summation; worst-case rounding
-grows O(n·ε) with vector length. skew and kurtosis accumulate their
-second/third/fourth powers in a single deviation pass.
+deviations). ``_mean`` uses guarded Neumaier compensated summation, scanning
+every element and returning its primary sum directly when that sum is
+non-finite (so opposite infinities still produce NaN). ``_sumsq`` uses
+recursive blocked pairwise summation of its non-negative squared deviations.
+skew and kurtosis use the corresponding pairwise power reductions. Indicative
+interpreted T2.4b timings at n=10^6 put guarded mean at about 4.4x naive and
+variance at about 0.81 s; this accuracy slice does not resolve the
+mean-throughput objective.
 
 Domain behavior
 ---------------
@@ -45,28 +50,78 @@ cannot yet lower ``postpyc.math.NAN`` (upstream issue; see ROADMAP).
 
 from postyp import Array, Float64, Int64
 from postpyc import guvectorize
-from postpyc.math import exp, log, sqrt
+from postpyc.math import exp, fabs, isfinite, log, sqrt
 
 
 # ---------------------------------------------------------------------------
 # Shared helpers (plain POST functions, compiled with the kernels)
 # ---------------------------------------------------------------------------
 
+_SUMSQ_PAIRWISE_CUTOFF = 128
+
+
+def _neumaier_sum(a: Array[Float64]) -> Float64:
+    """Guarded Neumaier sum of a 1-D view."""
+    s: Float64 = 0.0
+    c: Float64 = 0.0
+    for i in range(len(a)):
+        x: Float64 = a[i]
+        t: Float64 = s + x
+        if fabs(s) >= fabs(x):
+            c += (s - t) + x
+        else:
+            c += (x - t) + s
+        s = t
+    # Do not return early when s becomes infinite: a later opposite infinity
+    # must still make the primary sum NaN.  The correction itself is undefined
+    # around infinities, so it is only applied to a finite final primary sum.
+    if not isfinite(s):
+        return s
+    return s + c
+
+
 def _mean(a: Array[Float64]) -> Float64:
     """Arithmetic mean of a 1-D view."""
-    acc: Float64 = 0.0
-    for i in range(len(a)):
-        acc += a[i]
-    return acc / len(a)
+    return _neumaier_sum(a) / len(a)
+
+
+def _sumsq_pairwise(
+    a: Array[Float64], m: Float64, lo: Int64, hi: Int64
+) -> Float64:
+    """Blocked pairwise sum of squared deviations over ``[lo, hi)``."""
+    if hi - lo <= _SUMSQ_PAIRWISE_CUTOFF:
+        acc: Float64 = 0.0
+        for i in range(lo, hi):
+            d: Float64 = a[i] - m
+            acc += d * d
+        return acc
+    mid: Int64 = lo + (hi - lo) // 2
+    return _sumsq_pairwise(a, m, lo, mid) + _sumsq_pairwise(a, m, mid, hi)
 
 
 def _sumsq(a: Array[Float64], m: Float64) -> Float64:
     """Sum of squared deviations from m."""
-    acc: Float64 = 0.0
-    for i in range(len(a)):
-        d: Float64 = a[i] - m
-        acc += d * d
-    return acc
+    return _sumsq_pairwise(a, m, 0, len(a))
+
+
+def _sumpow_pairwise(
+    a: Array[Float64], m: Float64, order: Int64, lo: Int64, hi: Int64
+) -> Float64:
+    """Blocked pairwise sum of positive-order central-deviation powers."""
+    if hi - lo <= _SUMSQ_PAIRWISE_CUTOFF:
+        acc: Float64 = 0.0
+        for i in range(lo, hi):
+            d: Float64 = a[i] - m
+            p: Float64 = 1.0
+            for _ in range(order):
+                p *= d
+            acc += p
+        return acc
+    mid: Int64 = lo + (hi - lo) // 2
+    return (
+        _sumpow_pairwise(a, m, order, lo, mid)
+        + _sumpow_pairwise(a, m, order, mid, hi)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -152,18 +207,19 @@ def moment(a: Array[Float64], order: Int64, out: Array[Float64]) -> None:
         out[0] = 0.0
         return
     m: Float64 = _mean(a)
+    if order == 2:
+        out[0] = _sumsq(a, m) / len(a)
+        return
+    if order > 0:
+        out[0] = _sumpow_pairwise(a, m, order, 0, len(a)) / len(a)
+        return
     acc: Float64 = 0.0
     for i in range(len(a)):
         d: Float64 = a[i] - m
         p: Float64 = 1.0
-        if order < 0:
-            for _ in range(0 - order):
-                p *= d
-            acc += 1.0 / p
-        else:
-            for _ in range(order):
-                p *= d
-            acc += p
+        for _ in range(0 - order):
+            p *= d
+        acc += 1.0 / p
     out[0] = acc / len(a)
 
 
@@ -179,15 +235,8 @@ def skew(a: Array[Float64], out: Array[Float64]) -> None:
     input yields NaN (0/0).
     """
     m: Float64 = _mean(a)
-    m2: Float64 = 0.0
-    m3: Float64 = 0.0
-    for i in range(len(a)):
-        d: Float64 = a[i] - m
-        d2: Float64 = d * d
-        m2 += d2
-        m3 += d2 * d
-    m2 = m2 / len(a)
-    m3 = m3 / len(a)
+    m2: Float64 = _sumsq(a, m) / len(a)
+    m3: Float64 = _sumpow_pairwise(a, m, 3, 0, len(a)) / len(a)
     out[0] = m3 / (m2 * sqrt(m2))
 
 
@@ -199,15 +248,8 @@ def kurtosis(a: Array[Float64], out: Array[Float64]) -> None:
     bias=True. A constant input yields NaN (0/0).
     """
     m: Float64 = _mean(a)
-    m2: Float64 = 0.0
-    m4: Float64 = 0.0
-    for i in range(len(a)):
-        d: Float64 = a[i] - m
-        d2: Float64 = d * d
-        m2 += d2
-        m4 += d2 * d2
-    m2 = m2 / len(a)
-    m4 = m4 / len(a)
+    m2: Float64 = _sumsq(a, m) / len(a)
+    m4: Float64 = _sumpow_pairwise(a, m, 4, 0, len(a)) / len(a)
     out[0] = m4 / (m2 * m2) - 3.0
 
 

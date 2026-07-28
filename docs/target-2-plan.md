@@ -206,17 +206,54 @@ rather than endpoint sentinels or approximation error.
 
 ## T2.4 — Long-vector summation decision
 
-**Status:** `Ready` after T2.1; may split
+**Status:** `Active`; split into T2.4a (decision evidence) / T2.4b
+(implementation) / T2.4c (throughput, conditional)
 
 **Goal:** address naive summation's `O(n*epsilon)` error growth and the observed
 long-vector `mean` performance gap.
 
-- Compare compensated (Neumaier) and pairwise summation up to `n = 1e5–1e6`,
-  then implement the selected `_mean`/`_sumsq` strategy and re-verify dependent
-  kernels.
-- Record accuracy and performance tradeoffs. If pairwise summation requires
-  unsupported recursion or workspaces, file the compiler gap and use or split
-  out the viable compensated path.
+**Decision and full evidence:**
+[`target-2-summation-decision.md`](target-2-summation-decision.md) and
+[`target-2-summation-capabilities.md`](target-2-summation-capabilities.md).
+Summary: guarded Neumaier for `_mean`, recursive blocked pairwise for `_sumsq`.
+
+**Capability findings** (dev env; both lanes still owed). Self-recursion,
+dynamic two-bound `range(lo, hi)`, `while`, and `isfinite`/`isnan`/`isinf` all
+lower correctly. Local array workspaces do not, and cannot — `np.zeros` is not
+lowered (`PP900`) and numpy cannot be ingested by POST at all (`PP008`), so the
+diagnostic's "import by name" hint has no route. That removes bottom-up
+pairwise, streaming binary-carry pairwise, and the explicit interval stack from
+consideration; recursive pairwise survives because it holds partials in scalar
+call frames. Filed as
+[`issues/postpython-local-array-workspaces.md`](issues/postpython-local-array-workspaces.md).
+
+**Correctness hazard, now a hard requirement.** Unguarded Neumaier returns NaN
+for `sum([1.0, inf])`, because the correction computes `(inf - inf) + 1.0`. That
+would have broken the T2.2 infinity pins. Every compensated candidate must scan
+all elements (never returning early on the first infinity, so a later opposite
+infinity still yields NaN) and skip the correction when the running sum is
+non-finite. `isfinite` is compile-safe, so postpython #36 is untouched.
+
+**Two performance metrics, reported separately.** Regression against current
+naive summation is a guard; the absolute gap against `numpy.mean` is the goal. A
+candidate can pass the guard while leaving the goal untouched, so neither may
+substitute for the other. If the absolute gap does not improve, T2.4b may still
+land the accuracy work, but the roadmap must record the throughput objective as
+unresolved and T2.4c must be opened — not marked complete because the guard
+passed.
+
+**Scope boundary as landed.** `moment(a, 2)` does **not** remain naive: T2.4b
+routes it through `_sumsq`, and the positive higher moments in `moment`, `skew`,
+and `kurtosis` through a matching blocked-pairwise power helper. That was
+required, not optional — leaving those accumulators naive while `_sumsq` was
+compensated made `variance(a)` and `moment(a, 2)` disagree by `1.11e-11` on an
+ill-conditioned long vector, worse than the published `1e-12` contract, where
+previously both were naive and agreed bit-for-bit. Their equality is now
+asserted bit-exactly.
+
+Still naive after this slice, as a recorded scope boundary rather than an
+oversight: `gmean` and `hmean` (sums of logarithms and of reciprocals), and
+`moment`'s negative-order reciprocal-power path.
 
 ## T2.5 — `norm_ppf` / `ndtri` accuracy
 

@@ -145,9 +145,53 @@ Sub-slices (T2.1 first; T2.2/T2.3/T2.4 then parallelize; T2.6 closes):
   divergences from SciPy: 3,035/2,695 blocker-tagged invalid-domain #36 rows,
   plus 179 shared rows within published tolerances — 92 of those have
   non-finite `loc`/`scale` and only 87 are genuinely valid-domain).
-- **T2.4 — Long-vector summation decision** · `Ready` (may split). Compare
-  Neumaier and pairwise strategies for `_mean`/`_sumsq`; record accuracy/perf
-  tradeoffs and file any recursion/workspace compiler gap upstream.
+- **T2.4 — Long-vector summation decision** · `Active` (split into a/b/c).
+  Decision recorded in
+  [`docs/target-2-summation-decision.md`](docs/target-2-summation-decision.md),
+  resting on the capability and accuracy evidence in
+  [`docs/target-2-summation-capabilities.md`](docs/target-2-summation-capabilities.md):
+  **guarded Neumaier for `_mean`, recursive blocked pairwise for `_sumsq`**. The
+  helpers share a slice but not an algorithm — `_mean` sums signed input and is
+  exposed to cancellation, while `_sumsq`'s squared-deviation terms are
+  nonnegative and gain nothing from per-element compensation. Measured against
+  exact `Fraction` sums, naive summation's `O(n·ε)` growth is confirmed
+  (1.55e-16 at n=1e3 → 7.12e-14 at n=1e6); both alternatives hold constant. On
+  the adversarial case `[1e16] + [1.0]*10000 + [-1e16]` Neumaier is exact where
+  pairwise loses 6.0, which is why it is a *selection gate* for `_mean` rather
+  than a diagnostic. Compensated summation must skip its correction when the
+  running sum is non-finite — unguarded Neumaier returns NaN for
+  `sum([1.0, inf])` and would have broken the T2.2 infinity pins; `isfinite`
+  lowers correctly, so #36's `NAN`/`INF` constants are not needed. Self-recursion,
+  dynamic two-bound `range`, and `while` all lower; **local array workspaces do
+  not and cannot** (numpy is not ingestible by POST), which rules out bottom-up,
+  streaming-carry, and interval-stack pairwise — filed as
+  [`docs/issues/postpython-local-array-workspaces.md`](docs/issues/postpython-local-array-workspaces.md).
+  `moment(a, 2)` routes through `_sumsq` and the positive higher moments in
+  `moment`/`skew`/`kurtosis` through a matching blocked-pairwise power helper:
+  compensating `_sumsq` alone made `variance(a)` and `moment(a, 2)` diverge by
+  `1.11e-11`, worse than the published `1e-12` contract, so their equality is now
+  pinned bit-exactly. `gmean`/`hmean` and negative-order moments stay naive as a
+  recorded scope boundary.
+
+  **T2.4a/T2.4b accuracy work is landed; the throughput objective FAILED and
+  remains unresolved.** Regression-vs-naive and absolute-gap-vs-numpy are tracked
+  as two separate numbers, and the second is the actual goal. Native n=10^6
+  pairwise measures **1.264x / 1.239x / 1.254x** naive for cutoffs 64 / 128 / 256
+  — cutoff 128 is selected as cheapest, but **every cutoff breaches the plan's
+  1.15x regression guard**, and the absolute gap versus `numpy.mean` is not
+  improved. This is recorded as a performance failure, not a passing result;
+  guarded Neumaier `_mean` also costs ~4.4x naive interpreted. **T2.4c is
+  therefore open** for long-mean throughput, and must not weaken T2.4b's
+  accuracy. Target 2 must not flip to `Done` on the strength of the accuracy work
+  alone.
+
+  Provenance: lane 1 is satisfied — the pixi `dev` environment resolves PyPI
+  `postpyc 0.3.0` against ppspecial 0.1.2 (`435ecfe`). Lane 2 is **owed**: live
+  upstream postpython `main` is currently
+  `13bcf303dac44a6f93c60d0d77acc900cf1f6335` (the same SHA T2.3 recorded, so it
+  is genuinely current rather than a stale reuse), but the local submodule sits
+  at `661e5f2`, so lane 2 needs a freshly built reconciled worktree and cannot be
+  claimed from this checkout. T2.6 owns that gate.
 - **T2.5 — `norm_ppf`/`ndtri` accuracy** · `Blocked`, coordinated with
   ppspecial and optional in T2. ppstats re-verifies after an upstream `ndtri`
   improvement; do not weaken the current absolute envelope meanwhile.
