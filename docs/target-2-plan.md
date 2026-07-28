@@ -242,9 +242,18 @@ land the accuracy work, but the roadmap must record the throughput objective as
 unresolved and T2.4c must be opened — not marked complete because the guard
 passed.
 
-`gmean`, `hmean`, and `moment(a, 2)` accumulate outside `_mean`/`_sumsq` and so
-remain naive after this slice; that is a known, recorded scope boundary rather
-than an oversight.
+**Scope boundary as landed.** `moment(a, 2)` does **not** remain naive: T2.4b
+routes it through `_sumsq`, and the positive higher moments in `moment`, `skew`,
+and `kurtosis` through a matching blocked-pairwise power helper. That was
+required, not optional — leaving those accumulators naive while `_sumsq` was
+compensated made `variance(a)` and `moment(a, 2)` disagree by `1.11e-11` on an
+ill-conditioned long vector, worse than the published `1e-12` contract, where
+previously both were naive and agreed bit-for-bit. Their equality is now
+asserted bit-exactly.
+
+Still naive after this slice, as a recorded scope boundary rather than an
+oversight: `gmean` and `hmean` (sums of logarithms and of reciprocals), and
+`moment`'s negative-order reciprocal-power path.
 
 ## T2.5 — `norm_ppf` / `ndtri` accuracy
 

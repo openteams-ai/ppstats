@@ -143,9 +143,20 @@ post-helper divergence that a separate naive moment accumulator introduced.
 
 ## Provenance owed
 
-Both lanes, freshly built and recorded: PyPI `postpyc==0.3.0`, and current
-upstream postpython `main` with `HEAD`/local/`origin`/GitHub reconciled to one
-recorded SHA — the T2.3 SHA must not be reused as "current" without rechecking.
-ppspecial stays at `435ecfe05761c8e192e977b562ea8fdc5f90c1fc`. Acceptance also
-requires fresh `build_native.py`, `build_prefix.py` (library + installed header
-+ manifest), and `build_ext.py` (27 ufuncs).
+**Lane 1 — satisfied.** The pixi `dev` environment resolves PyPI
+`postpyc 0.3.0` (per `pixi.lock`, and a `dist-info` carrying no
+`direct_url.json`) against ppspecial 0.1.2
+(`435ecfe05761c8e192e977b562ea8fdc5f90c1fc`). All T2.4a/T2.4b results were
+recorded in this lane.
+
+**Lane 2 — owed.** Live upstream postpython `main` is currently
+`13bcf303dac44a6f93c60d0d77acc900cf1f6335`. That is the same SHA T2.3 recorded,
+so the "do not reuse the T2.3 SHA as current" caution resolves benignly here — it
+*is* current — but it must be rechecked rather than assumed at T2.6. The local
+`postpython` submodule sits at `661e5f2`, not `main`, so lane 2 requires a
+freshly built reconciled worktree and cannot be claimed from this checkout.
+
+Acceptance in each lane also requires fresh `build_native.py`,
+`build_prefix.py` (library + installed header + manifest), and `build_ext.py`
+(27 ufuncs). T2.6 owns the both-lane gate; Target 2 must not flip to `Done`
+before it closes.
