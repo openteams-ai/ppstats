@@ -60,6 +60,26 @@ def long_compatibility_vector(n: int) -> list[float]:
     return np.random.Generator(np.random.PCG64(DEPENDENT_RNG_SEED)).standard_normal(n) * 1.0e6
 
 
+def skewed_tail_growth(n: int) -> list[float]:
+    """One ``1.0`` followed by ``n - 1`` copies of ``2**-27``.
+
+    Chosen so the *odd* central-moment sum has enough dynamic range that naive
+    accumulation exceeds the long-vector contract while blocked pairwise stays
+    well inside it. At n=100000, order 3: naive 8.0e-14, pairwise 2.4e-16.
+    """
+    return [1.0] + [2.0 ** -27] * (n - 1)
+
+
+def signed_tail_growth(n: int) -> list[float]:
+    """``[1, -1]`` then symmetric ``±2**-13`` pairs.
+
+    The order-4 companion to :func:`skewed_tail_growth`: all quartic terms are
+    positive, so the sum is long and ill-conditioned. At n=100000, order 4:
+    naive 1.1e-11, pairwise 1.1e-14.
+    """
+    return [1.0, -1.0] + [2.0 ** -13, -(2.0 ** -13)] * ((n - 2) // 2)
+
+
 def long_positive_regression_vector(n: int) -> list[float]:
     """A non-random positive vector for gmean/hmean functional regression."""
     period = (1.0, 2.0, 4.0, 8.0)
@@ -120,6 +140,27 @@ EXACT_CASES: tuple[SummationCase, ...] = (
         # Blocked pairwise is not bit-exact: its tree rounding is permitted
         # 5e-14 relative error against this exact dyadic reference.
         "exact dyadic population variance; n=1000000", rtol=5e-14, atol=0.0,
+    ),
+    # Higher-order companions to the variance case.  The dependent-kernel
+    # compatibility vector is structurally exact, so naive accumulation passes
+    # it; these two are constructed so it does not, giving moment orders 3 and 4
+    # (and hence skew/kurtosis) a contract that actually discriminates blocked
+    # pairwise from naive.  References are exact central moments about the exact
+    # rational mean, correctly rounded — derived with fractions.Fraction, not by
+    # float summation and not from SciPy.
+    _case(
+        "moment3-skewed-tail-n100000", EXACT, "moment",
+        lambda: (skewed_tail_growth(100_000), 3),
+        float.fromhex("0x1.4f88c45c87140p-17"),
+        "exact order-3 central moment; n=100000 (naive 8.0e-14 vs "
+        "pairwise 2.4e-16)", rtol=5e-14, atol=0.0,
+    ),
+    _case(
+        "moment4-signed-tail-n100000", EXACT, "moment",
+        lambda: (signed_tail_growth(100_000), 4),
+        float.fromhex("0x1.4f8b588e468efp-16"),
+        "exact order-4 central moment; n=100000 (naive 1.1e-11 vs "
+        "pairwise 1.1e-14)", rtol=5e-14, atol=0.0,
     ),
     _case(
         "mean-cancellation-gate", EXACT, "mean",

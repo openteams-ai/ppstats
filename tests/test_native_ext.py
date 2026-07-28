@@ -24,6 +24,7 @@ from _accuracy import (
     run_case,
     run_distribution_edge_case,
 )
+from _summation_cases import SUMMATION_CASES, sumsq_growth
 import ppstats._descriptive as interp
 import ppstats._distributions as dist_interp
 
@@ -69,6 +70,33 @@ def test_all_public_gufuncs_registered(native):
 def test_native_matches_hardcoded_accuracy_case(native, case):
     result = run_case(case, native, source="hardcoded")
     assert result.passed, result.diagnostic
+
+
+# The T2.4 summation contracts, pinned against *absolute* hardcoded references
+# in compiled mode.  Most other native tests here assert cross-mode agreement,
+# which by construction cannot catch a defect present in both modes — if a
+# summation strategy regresses, interpreted and native regress together and
+# still agree.  These cases close that gap.  Verified by scripts/mutation_check.py.
+@pytest.mark.parametrize(
+    "entry", SUMMATION_CASES, ids=lambda entry: entry.case_id
+)
+def test_native_matches_summation_contract(native, entry):
+    result = run_case(entry.accuracy_case(), native, source="hardcoded")
+    assert result.passed, result.diagnostic
+
+
+def test_native_variance_equals_moment_two_on_ill_conditioned_vector(native):
+    """variance(a) and moment(a, 2) must agree bit-exactly in compiled mode.
+
+    Compensating ``_sumsq`` while leaving the moment accumulator naive made
+    these diverge by 1.11e-11 — worse than the published 1e-12 contract — where
+    previously both were naive and agreed exactly.  Pinned here for the compiled
+    path as well as the interpreted one.
+    """
+    values = np.asarray(sumsq_growth(100_000), dtype=float)
+    assert float(native.variance(values)).hex() == float(
+        native.moment(values, 2)
+    ).hex()
 
 
 # Sample batches: rows are independent reduction inputs.
