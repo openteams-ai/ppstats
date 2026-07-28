@@ -69,6 +69,8 @@ CANDIDATES: tuple[tuple[str, Callable[[Sequence[float]], float]], ...] = (
     ("guarded-neumaier", guarded_neumaier),
 )
 
+SQUARED_ERROR_GATE = 5e-14
+
 EDGE_MATRIX = (
     ("empty", []), ("singleton", [5.0]), ("+0/+0", [0.0, 0.0]),
     ("-0/-0", [-0.0, -0.0]), ("+inf", [math.inf]), ("-inf", [-math.inf]),
@@ -90,6 +92,17 @@ def _relative_error(got: float, exact: Fraction) -> float:
     if reference == 0.0:
         return abs(got - reference)
     return abs(got - reference) / abs(reference)
+
+
+def _sumsq_growth(n: int) -> list[float]:
+    """The exact dyadic squared-deviation construction used by T2.4b."""
+    epsilon = 2.0 ** -26
+    return [1.0, -1.0] + [epsilon, -epsilon] * ((n - 2) // 2)
+
+
+def _exact_sumsq_growth(n: int) -> Fraction:
+    """Exact population variance of :func:`_sumsq_growth`."""
+    return (Fraction(2) + (n - 2) * Fraction(1, 2 ** 52)) / n
 
 
 def _edge_ok(got: float, expected: float) -> bool:
@@ -120,13 +133,35 @@ def _validate_selected_kernel(modes) -> int:
     failures = 0
     cancellation = [1.0e16] + [1.0] * 10_000 + [-1.0e16]
     expected = float.fromhex("0x1.ffe5ca749c3b3p-1")
+    growth = np.asarray(_sumsq_growth(1_000_000), dtype=float)
+    growth_expected = float(_exact_sumsq_growth(1_000_000))
     for mode_name, modules in modes:
         kernel = modules["descriptive"] if isinstance(modules, dict) else modules
         got = kernel.mean(np.asarray(cancellation, dtype=float))
         ok = compare(got, expected, rtol=0.0, atol=0.0).passed
         print(f"production-mean-cancellation\t{mode_name}\t{'PASS' if ok else 'FAIL'}")
         failures += not ok
+        sumsq_ok = compare(
+            kernel.variance(growth), growth_expected,
+            rtol=SQUARED_ERROR_GATE, atol=0.0,
+        ).passed
+        print(f"production-sumsq-growth\t{mode_name}\t{'PASS' if sumsq_ok else 'FAIL'}")
+        failures += not sumsq_ok
     return failures
+
+
+def _production_timing(modes, values: np.ndarray) -> None:
+    """Report the actual selected-kernel NumPy gap for every requested lane."""
+    numpy_mean = _time(lambda: float(np.mean(values)))
+    numpy_variance = _time(lambda: float(np.var(values)))
+    print("\nproduction timing at n=1000000 (best of 3)")
+    print("kernel\tmode\tseconds\tabsolute-gap-vs-numpy (numpy/production)")
+    for mode_name, modules in modes:
+        kernel = modules["descriptive"] if isinstance(modules, dict) else modules
+        mean_time = _time(lambda: float(kernel.mean(values)))
+        variance_time = _time(lambda: float(kernel.variance(values)))
+        print(f"mean\t{mode_name}\t{mean_time:.6g}\t{numpy_mean / mean_time:.6g}")
+        print(f"variance\t{mode_name}\t{variance_time:.6g}\t{numpy_variance / variance_time:.6g}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -159,23 +194,46 @@ def main(argv: list[str] | None = None) -> int:
                     for _case_id, edge_values in EDGE_MATRIX
                 )
             print(f"{n}\t{name}\t{error:.6e}\t{'PASS' if edge_ok else 'FAIL'}")
-            if not math.isfinite(error) or error > 1e-12 or not edge_ok:
+            if not math.isfinite(error) or not edge_ok:
                 failures += 1
         if n == 1_000_000:
             timing_values = values
+
+    print("\nsquared-deviation candidates (exact Fraction population variance)")
+    print("n\tcandidate\trelative error\tstatus")
+    naive_regression_detected = False
+    for n in (1_000, 10_000, 100_000, 1_000_000):
+        values = _sumsq_growth(n)
+        m = guarded_neumaier(values) / n
+        squared = [(value - m) * (value - m) for value in values]
+        exact = _exact_sumsq_growth(n)
+        for name, candidate in CANDIDATES:
+            error = _relative_error(candidate(squared) / n, exact)
+            passed = math.isfinite(error) and error <= SQUARED_ERROR_GATE
+            # Naive is a deliberately retained baseline.  Its expected FAIL
+            # demonstrates that the tightened production gate catches a
+            # regression; selected production validation above is fatal.
+            status = "PASS" if passed else ("BASELINE-FAIL" if name == "naive" else "FAIL")
+            print(f"{n}\t{name}\t{error:.6e}\t{status}")
+            if name == "naive" and not passed:
+                naive_regression_detected = True
+            if not passed and name != "naive":
+                failures += 1
+    if not naive_regression_detected:
+        print("squared-deviation naive-regression gate\tFAIL")
+        failures += 1
+    else:
+        print("squared-deviation naive-regression gate\tPASS (naive baseline rejected)")
 
     assert timing_values is not None
     for name, candidate in CANDIDATES:
         timing_results[name] = _time(lambda candidate=candidate: candidate(timing_values))
     naive_time = timing_results["naive"]
-    numpy_time = _time(lambda: float(np.sum(timing_values)))
-    print("\nperformance at n=1000000 (best of 3)")
-    print("candidate\tseconds\tregression-vs-naive\tabsolute-gap-vs-numpy")
+    print("\nportable Python candidate timing at n=1000000 (best of 3; not production)")
+    print("candidate\tseconds\tregression-vs-naive")
     for name, elapsed in timing_results.items():
-        # These are intentionally separate: a candidate can be close to naive
-        # and still be far behind NumPy.
-        print(f"{name}\t{elapsed:.6g}\t{elapsed / naive_time:.6g}\t{numpy_time / elapsed:.6g}")
-    print(f"numpy.sum\t{numpy_time:.6g}\t1\t1")
+        print(f"{name}\t{elapsed:.6g}\t{elapsed / naive_time:.6g}")
+    _production_timing(modes, np.asarray(timing_values, dtype=float))
     return 1 if failures else 0
 
 

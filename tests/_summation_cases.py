@@ -18,7 +18,14 @@ from _accuracy import AccuracyCase
 EXACT = "exact"
 COMPATIBILITY = "compatibility"
 LONG_VECTOR_RTOL = 5e-14
-LONG_VECTOR_ATOL = 1e-14
+LONG_VECTOR_ATOL = 0.0
+ZERO_REFERENCE_ATOL = 1e-14
+
+# This random-vector contract is deliberately pinned, including the NumPy
+# implementation used to produce the hardcoded NumPy 2.5.1 references below.
+DEPENDENT_RNG_ALGORITHM = "numpy.random.PCG64"
+DEPENDENT_RNG_SEED = 20_240_728
+DEPENDENT_NUMPY_VERSION = "2.5.1"
 
 
 def _hardcoded_only(*_args: Any, **_kwargs: Any) -> Any:
@@ -47,8 +54,15 @@ def cancellation_gate() -> list[float]:
 
 
 def long_compatibility_vector(n: int) -> list[float]:
-    """A deterministic, non-constant finite vector; intentionally no RNG."""
-    period = (0.0, 1.0, 2.0, 5.0)
+    """Pinned PCG64 normal vector used by dependent-kernel accuracy checks."""
+    import numpy as np
+
+    return np.random.Generator(np.random.PCG64(DEPENDENT_RNG_SEED)).standard_normal(n) * 1.0e6
+
+
+def long_positive_regression_vector(n: int) -> list[float]:
+    """A non-random positive vector for gmean/hmean functional regression."""
+    period = (1.0, 2.0, 4.0, 8.0)
     return [period[i % len(period)] for i in range(n)]
 
 
@@ -103,7 +117,9 @@ EXACT_CASES: tuple[SummationCase, ...] = (
         "sumsq-growth-n1000000", EXACT, "variance",
         lambda: (sumsq_growth(1_000_000),),
         float.fromhex("0x1.0c6f7a0bded8cp-19"),
-        "exact dyadic population variance; n=1000000", rtol=0.0, atol=0.0,
+        # Blocked pairwise is not bit-exact: its tree rounding is permitted
+        # 5e-14 relative error against this exact dyadic reference.
+        "exact dyadic population variance; n=1000000", rtol=5e-14, atol=0.0,
     ),
     _case(
         "mean-cancellation-gate", EXACT, "mean",

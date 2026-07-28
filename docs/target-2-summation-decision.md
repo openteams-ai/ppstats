@@ -98,6 +98,16 @@ cost); `_sumsq` pairwise retunes its cutoff above `1.15x`.
 `1.0` is parity. This is the actual T2.4 goal. A candidate can pass Metric 1
 while leaving Metric 2 untouched.
 
+### T2.4b cutoff record
+
+After removing the unprincipled leaf-order reversal, the native n=10^6
+pairwise measurements were 1.264x naive for cutoff 64, 1.239x for cutoff 128,
+and 1.254x for cutoff 256. Cutoff **128** is therefore selected. All measured
+cutoffs breach the 1.15x regression guard: this is a recorded performance
+failure, not a passing result. The T2.4b accuracy work remains valid, but the
+throughput objective is unresolved and requires the generated-C follow-up
+described below.
+
 If the absolute gap does not improve, T2.4b may still land the accuracy work,
 but the roadmap must say the mean-throughput objective is **unresolved** and a
 follow-up must be opened with the generated C and a benchmark reproducer. Do not
@@ -112,14 +122,15 @@ uses the in-repo `1e-12`-or-tighter contracts.
 ## Dependent kernels
 
 `_mean` feeds `mean`, `variance`, `moment` (orders other than 0/1), `skew`,
-`kurtosis`, `sem`, `zscore`. `_sumsq` feeds `variance`, `sem`, `zscore`. Neither
-feeds `gmean` / `hmean`, whose naive transformed sums stay outside T2.4 — they
-still get regression coverage because the module changed.
+`kurtosis`, `sem`, `zscore`. `_sumsq` feeds `variance`, `moment(a, 2)`, the
+second moments in `skew`/`kurtosis`, `sem`, and `zscore`; positive higher
+moments use the matching blocked-pairwise power helper. Neither feeds `gmean`
+/ `hmean`, whose naive transformed sums stay outside T2.4 — they still get
+regression coverage because the module changed.
 
-`moment(a, 2)` uses its own accumulator rather than `_sumsq`. If long
-`moment(a, 2)` violates the contract while `variance(a)` passes, do not silently
-widen T2.4: route order 2 through `_sumsq` as a separately reviewed change, or
-open the higher-moment follow-up.
+T2.4b routes `moment(a, 2)` through `_sumsq` so its equality with `variance(a)`
+is bit-exact even on the ill-conditioned long-vector contract. This fixes the
+post-helper divergence that a separate naive moment accumulator introduced.
 
 ## Split
 

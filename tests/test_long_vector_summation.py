@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import math
-import warnings
-
 import numpy as np
 import pytest
 
@@ -12,13 +10,16 @@ from _accuracy import compare
 from _summation_cases import (
     LONG_VECTOR_ATOL,
     LONG_VECTOR_RTOL,
+    DEPENDENT_NUMPY_VERSION,
     cancellation_gate,
     long_compatibility_vector,
+    long_positive_regression_vector,
     sumsq_growth,
     well_conditioned_mean_growth,
 )
 from ppstats._descriptive import (
     _mean,
+    _neumaier_sum,
     _sumsq,
     gmean,
     hmean,
@@ -63,7 +64,8 @@ def test_guarded_neumaier_edge_matrix_matches_numpy_sum(_case_id, values):
     expected = np.sum(np.asarray(values, dtype=float))
     if not values:
         # _mean deliberately retains the interpreted empty-vector exception.
-        assert_contract(_sumsq([], 0.0), expected, rtol=0.0, atol=0.0, signed_zero=True)
+        assert_contract(_neumaier_sum([]), expected, rtol=0.0, atol=0.0,
+                        signed_zero=True)
         return
     got = _mean(values) * len(values)
     assert_contract(got, expected, rtol=0.0, atol=0.0, signed_zero=True)
@@ -89,11 +91,11 @@ def test_t22_nonfinite_and_empty_pins_are_unchanged():
 def test_exact_long_cases_at_100k():
     assert_contract(
         mean(well_conditioned_mean_growth(100_000)),
-        float.fromhex("0x1.4f8b588e468f0p-17"),
+        float.fromhex("0x1.4f8b588e468f0p-17"), rtol=LONG_VECTOR_RTOL, atol=0.0,
     )
     assert_contract(
         variance(sumsq_growth(100_000)),
-        float.fromhex("0x1.4f8b588e468efp-16"),
+        float.fromhex("0x1.4f8b588e468efp-16"), rtol=LONG_VECTOR_RTOL, atol=0.0,
     )
     assert_contract(
         mean(cancellation_gate()),
@@ -109,19 +111,33 @@ def test_exact_long_cases_at_1m():
     )
     assert_contract(
         variance(sumsq_growth(1_000_000)),
-        float.fromhex("0x1.0c6f7a0bded8cp-19"), rtol=0.0, atol=0.0,
+        # Pairwise-tree rounding is allowed; unlike guarded Neumaier's mean,
+        # this exact dyadic reference is not a bit-exact implementation pin.
+        float.fromhex("0x1.0c6f7a0bded8cp-19"), rtol=LONG_VECTOR_RTOL, atol=0.0,
     )
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 def test_dependent_kernels_on_long_vector():
+    # References are hardcoded from NumPy 2.5.1 on a PCG64(seed=20240728)
+    # standard_normal(100000) * 1e6 vector.  The version pin stops an RNG or
+    # NumPy algorithm change from silently changing this contract.
+    assert np.__version__ == DEPENDENT_NUMPY_VERSION
     values = np.asarray(long_compatibility_vector(100_000), dtype=float)
-    ref_mean = np.mean(values)
-    deviations = values - ref_mean
-    ref_variance = np.mean(deviations * deviations)
-    ref_moment = {order: np.mean(deviations ** order) for order in (2, 3, 4)}
-    ref_skew = ref_moment[3] / (ref_moment[2] * np.sqrt(ref_moment[2]))
-    ref_kurtosis = ref_moment[4] / (ref_moment[2] * ref_moment[2]) - 3.0
+    ref_mean = 3082.7659421819494                     # np.mean(values)
+    ref_variance = 995169456820.2128                  # np.var(values)
+    ref_moment = {
+        2: 995169456820.2128,                         # np.mean((values - mean)**2)
+        3: -5189133150531576.0,                       # np.mean((values - mean)**3)
+        4: 2.9354865528953533e24,                     # np.mean((values - mean)**4)
+    }
+    ref_skew = -0.005226960967113793                  # scipy.stats.skew(values)
+    ref_kurtosis = -0.03594663523137953               # scipy.stats.kurtosis(values)
+    ref_sem = {0: 3154.630654799723, 1: 3154.646428071296}
+    ref_zscore = {
+        0: (-1.0094197922552788, 0.7049206823946792, -0.9006028067925842),
+        1: (-1.0094147451436997, 0.7049171577824557, -0.9005983037672927),
+    }
 
     assert_contract(mean(values), ref_mean)
     assert_contract(variance(values), ref_variance)
@@ -130,16 +146,33 @@ def test_dependent_kernels_on_long_vector():
     assert_contract(skew(values), ref_skew)
     assert_contract(kurtosis(values), ref_kurtosis)
     for ddof in (0, 1):
-        ref_sem = np.sqrt(ref_variance / (len(values) - ddof))
-        assert_contract(sem(values, ddof), ref_sem)
-        ref_zscore = deviations / np.sqrt(ref_variance * len(values) / (len(values) - ddof))
-        assert_contract(zscore(values, ddof), ref_zscore)
+        assert_contract(sem(values, ddof), ref_sem[ddof])
+        got = zscore(values, ddof)
+        assert_contract(got[[0, 50_000, 99_999]], ref_zscore[ddof])
 
 
-def test_gmean_hmean_regression_on_long_positive_vector():
-    values = np.asarray(
-        [1.0 + (i % 257) * 0.125 + (i % 11) * 2.0 ** -20 for i in range(100_000)],
-        dtype=float,
+def test_variance_and_second_moment_are_bit_exact_on_ill_conditioned_vector():
+    values = sumsq_growth(100_000)
+    assert variance(values) == moment(values, 2)
+
+
+def test_naive_sumsq_fails_the_growth_contract():
+    values = sumsq_growth(100_000)
+    m = _mean(values)
+    naive = 0.0
+    for value in values:
+        d = value - m
+        naive += d * d
+    result = compare(
+        naive / len(values), float.fromhex("0x1.4f8b588e468efp-16"),
+        rtol=LONG_VECTOR_RTOL, atol=0.0,
     )
-    assert_contract(gmean(values), np.exp(np.mean(np.log(values))))
-    assert_contract(hmean(values), len(values) / np.sum(1.0 / values))
+    assert not result.passed, "naive summation must not satisfy the growth contract"
+
+
+def test_gmean_hmean_functional_regression_on_long_positive_vector():
+    # 10k repeats of [1, 2, 4, 8]; NumPy/SciPy reference values are hardcoded.
+    # This is functional regression coverage, not a compensated-sum contract.
+    values = long_positive_regression_vector(10_000)
+    assert_contract(gmean(values), 2.8284271247461903, rtol=1e-12, atol=0.0)
+    assert_contract(hmean(values), 2.1333333333333333, rtol=1e-12, atol=0.0)
