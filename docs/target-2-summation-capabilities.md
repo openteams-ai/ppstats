@@ -9,11 +9,11 @@ These findings constrain which summation strategies are implementable at all,
 and were gathered before any strategy was selected. They settle several items
 the T2.4 plan had listed as unverified assumptions.
 
-**Provenance caveat.** Results below come from the repo's pixi `dev`
-environment. Per the Working Rules, acceptance still requires fresh recorded
-builds in both required lanes (postpyc 0.3.0 from PyPI and current upstream
-postpython `main` at a reconciled SHA), against ppspecial 0.1.2 (`435ecfe`).
-Nothing here substitutes for that.
+**Provenance.** The self-checking probes pass in both required lanes on the
+final source: PyPI postpyc 0.3.0 and reconciled upstream `main` at
+`13bcf303dac44a6f93c60d0d77acc900cf1f6335`, both against ppspecial 0.1.2
+(`435ecfe`). Local-array expectations are also filed as
+[postpython#51](https://github.com/openteams-ai/postpython/issues/51).
 
 ## Available
 

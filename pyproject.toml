@@ -97,3 +97,5 @@ accuracy-report = { cmd = "python scripts/accuracy_report.py --reference hardcod
 accuracy-report-all = { cmd = "python scripts/accuracy_report.py --reference hardcoded --mode both", depends-on = ["build-ext"], description = "Build the local extension and report canonical baseline cases in both modes." }
 summation-report = { cmd = "python scripts/summation_report.py --mode interpreted", description = "Report T2.4b exact and compatibility summation contracts in interpreted mode." }
 summation-report-all = { cmd = "python scripts/summation_report.py --mode both", depends-on = ["build-ext"], description = "Build the local extension and report T2.4b summation contracts in both modes." }
+summation-performance-report = { cmd = "python scripts/summation_performance_report.py", depends-on = ["build-ext"], description = "Enforce the native T2.4 mean-regression guard and report the NumPy gap." }
+summation-candidate-probe = { cmd = "python scripts/probes/summation_mean_candidates.py", depends-on = ["build-ext"], description = "Compile disposable POST long-mean candidates and report balanced native timings." }

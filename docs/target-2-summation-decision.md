@@ -113,11 +113,47 @@ but the roadmap must say the mean-throughput objective is **unresolved** and a
 follow-up must be opened with the generated C and a benchmark reproducer. Do not
 report the performance portion as complete because the regression guard passed.
 
-Placement: in-repo study covers candidate-vs-naive timing, exact accuracy, and
-lane feasibility, with no SciPy dependency. `../ppstats-bench` covers native vs
-`numpy.mean`, gains a required-native mode that exits nonzero instead of
-skipping, and keeps its `rtol=1e-9` as exploratory only — acceptance accuracy
-uses the in-repo `1e-12`-or-tighter contracts.
+### T2.4c source experiment — complete; throughput goal unresolved
+
+The selected serial guarded Neumaier source remains in place because no source
+candidate is yet a reproducible material winner. The committed disposable
+probe covers a serial four-way unroll and independent two- and four-lane
+Neumaier accumulators with finite-only guarded merges. All three pass the exact
+cancellation and complete non-finite/signed-zero gates.
+
+The
+[`summation_mean_candidates.py`](../scripts/probes/summation_mean_candidates.py)
+probe measures each candidate against selected native and NumPy through all six
+timer permutations, prints raw samples and dispersion, and never edits
+production. On one recorded n=10^6 run, candidate / selected medians were
+0.948x, 0.956x, and 0.953x respectively, but MAD and raw ranges overlap the
+small apparent gains. This completes the bounded source experiment; it does
+not justify selecting a candidate or declaring the T2.4c throughput objective
+complete.
+
+[`scripts/summation_performance_report.py`](../scripts/summation_performance_report.py)
+now enforces the mean branch of Metric 1 directly. It builds a temporary,
+same-toolchain native naive mean baseline, validates all three timed outputs,
+warms each kernel three times, takes 12 calibrated samples through all six
+timer orders, and reports medians. It exits nonzero when selected / naive
+exceeds 3.0x at either n=10^5 or n=10^6, or when native setup/output validation
+is unusable. Metric 2 remains an explicit diagnostic, so normal timing
+variation cannot make the NumPy parity goal a flaky hard gate.
+
+On the recorded GCC 16.1 / Ryzen 5 2600X run, selected / native-naive was
+1.389x at n=10^5 and 1.391x at n=10^6 (hard gate: pass); NumPy / selected was
+0.238x and 0.361x respectively. NumPy parity and T2.4c therefore remain
+unresolved. The generated-C and optimized-assembly evidence in
+[`issues/postpyc-scalar-reduction-codegen.md`](issues/postpyc-scalar-reduction-codegen.md)
+requests upstream investigation rather than attributing the gap to
+pre-optimization C bookkeeping; it is a draft, not a filed issue.
+
+Placement: the in-repo study owns candidate-vs-naive timing, required
+native/setup failure semantics, exact accuracy, and lane feasibility, with no
+SciPy dependency. `../ppstats-bench` remains exploratory: it compares with
+SciPy/NumPy but can silently skip native mode, so it is not acceptance
+evidence. Its `rtol=1e-9` does not replace the in-repo
+`1e-12`-or-tighter contracts.
 
 ## Dependent kernels
 
@@ -141,22 +177,21 @@ post-helper divergence that a separate naive moment accumulator introduced.
 - **T2.4c** — long-mean throughput, only if T2.4b fails to improve the absolute
   NumPy ratio. Must not weaken T2.4b's accuracy.
 
-## Provenance owed
+## Provenance
 
-**Lane 1 — satisfied.** The pixi `dev` environment resolves PyPI
+**Lane 1 — satisfied on final source.** The pixi `dev` environment resolves PyPI
 `postpyc 0.3.0` (per `pixi.lock`, and a `dist-info` carrying no
 `direct_url.json`) against ppspecial 0.1.2
-(`435ecfe05761c8e192e977b562ea8fdc5f90c1fc`). All T2.4a/T2.4b results were
-recorded in this lane.
+(`435ecfe05761c8e192e977b562ea8fdc5f90c1fc`).
 
-**Lane 2 — owed.** Live upstream postpython `main` is currently
-`13bcf303dac44a6f93c60d0d77acc900cf1f6335`. That is the same SHA T2.3 recorded,
-so the "do not reuse the T2.3 SHA as current" caution resolves benignly here — it
-*is* current — but it must be rechecked rather than assumed at T2.6. The local
-`postpython` submodule sits at `661e5f2`, not `main`, so lane 2 requires a
-freshly built reconciled worktree and cannot be claimed from this checkout.
+**Lane 2 — satisfied on final source.** Upstream postpython `main` was
+reconciled at `13bcf303dac44a6f93c60d0d77acc900cf1f6335`. The run resolved
+`postpyc` from that source archive and `postyp` from its `postyp-dist`, rather
+than the workspace sibling's unrelated `661e5f2` HEAD.
 
-Acceptance in each lane also requires fresh `build_native.py`,
-`build_prefix.py` (library + installed header + manifest), and `build_ext.py`
-(27 ufuncs). T2.6 owns the both-lane gate; Target 2 must not flip to `Done`
-before it closes.
+Each lane passed routine and opt-in long-vector tests, `build_native.py`,
+`build_prefix.py` (library + installed header + manifest), `build_ext.py`
+(27 ufuncs), all capability probes, both accuracy/summation modes, the hard
+performance guard, candidate correctness, and both mutation surfaces. This
+closes the both-lane gate but does not resolve the NumPy-throughput objective
+or turn the unfiled upstream investigation into a filed issue.

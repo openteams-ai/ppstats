@@ -143,6 +143,7 @@ MUTATIONS = [
         "silently degenerates to a single naive leaf",
     ),
 ]
+MUTATION_NAMES = tuple(name for name, *_rest in MUTATIONS)
 
 
 def run(argv: list[str]) -> bool:
@@ -165,8 +166,19 @@ def main() -> int:
         help="Verification surfaces to try, cheapest first. "
         "Defaults to the default pytest run only.",
     )
+    parser.add_argument(
+        "--mutation",
+        action="append",
+        choices=MUTATION_NAMES,
+        help="Run only named mutation(s); useful when a slow native surface "
+        "must be split into independently restoring batches.",
+    )
     args = parser.parse_args()
     surfaces = args.surface or ["default"]
+    mutations = [
+        mutation for mutation in MUTATIONS
+        if args.mutation is None or mutation[0] in args.mutation
+    ]
 
     original = SOURCE.read_text()
     backup = Path(tempfile.mkdtemp(prefix="mutcheck-")) / "_descriptive.py"
@@ -174,7 +186,7 @@ def main() -> int:
 
     survivors = []
     try:
-        for name, old, new, breaks in MUTATIONS:
+        for name, old, new, breaks in mutations:
             if old not in original:
                 print(f"  {name:26s} SKIPPED  anchor text not found — "
                       f"mutation is stale and must be updated")
@@ -213,7 +225,7 @@ def main() -> int:
             print(f"  {name}: {breaks}")
         return 1
 
-    print(f"\nAll {len(MUTATIONS)} mutations caught by {surfaces}.")
+    print(f"\nAll {len(mutations)} mutations caught by {surfaces}.")
     return 0
 
 
