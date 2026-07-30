@@ -82,11 +82,14 @@ Status: `Active`
 
 Follow ppspecial Target 3 (still `Ready`): publish accuracy contracts, optional
 scipy cross-checks, compiled/interpreted consistency, long-vector summation
-work, and edge-case coverage. Existing hardcoded tests, the `norm_ppf`
-zero-crossing regression, and `../ppstats-bench` are groundwork. This stacked
-PR is policy-only; T2.1 remains `Active` until its implementation PRs land.
-Full scope and the dependency graph are in
-[`docs/target-2-plan.md`](docs/target-2-plan.md).
+work, and edge-case coverage. The harness, domain matrices, packaging
+acceptance, and bounded source-level summation experiment are implemented.
+Target 2 remains `Active` because named upstream compatibility/accuracy debt
+and the unresolved long-mean throughput goal are not complete. Full scope and
+the dependency graph are in
+[`docs/target-2-plan.md`](docs/target-2-plan.md); exact final-source command
+results and provenance are in
+[`docs/target-2-verification.md`](docs/target-2-verification.md).
 
 Required compiler lanes are postpyc 0.3.0 from PyPI and current upstream
 postpython `main`, with ppspecial 0.1.2 (`435ecfe`) as the current dependency
@@ -96,10 +99,12 @@ local ppstats source; they do not establish compiler or dependency provenance.
 
 Accuracy policy: published tolerances cannot be weakened. General and
 direct-formula cases target 1e-12 relative error with case-specific absolute
-tolerances; normal CDF/PPF use their documented absolute envelopes. Generic
-comparisons treat ±0 numerically equal, while `AccuracyCase`/the comparator will
-support explicit case-level signed-zero checks for T2.2. Requested missing modes
-fail without fallback, and numerical report failures return nonzero.
+tolerances; normal CDF and central PPF cases use their documented absolute
+envelopes. Sampled valid-tail `norm_ppf` violations are explicit
+ppspecial#11 debt, not permission to widen that envelope. Generic comparisons
+treat ±0 numerically equal unless a case requests sign-sensitive zero.
+Requested missing modes fail without fallback, and numerical report failures
+return nonzero.
 
 Packaging acceptance uses the PyPA `build` frontend, inspects wheel/sdist
 contents, and smoke-tests both artifacts in fresh environments. Hatchling
@@ -108,11 +113,11 @@ import-time compilation hooks are allowed.
 
 Sub-slices (T2.1 first; T2.2/T2.3/T2.4 then parallelize; T2.6 closes):
 
-- **T2.1 — Harness foundation** · `Active`. Build the canonical baseline-case
-  registry, comparator, and interpreted/native report for all public exports;
-  this is the foundation for, not the completed domain-wide accuracy table.
+- **T2.1 — Harness foundation** · `Done`. The canonical 27-export baseline
+  registry, comparator, and interpreted/native report are implemented.
   Default references are hardcoded and scipy-free; live scipy is lazy opt-in.
-- **T2.2 — Reduction edge cases** · `Active`. Empirical edge matrix complete for
+- **T2.2 — Reduction edge cases** · implementation complete; parity `Blocked`
+  on #36. The empirical edge matrix covers
   the nine descriptive kernels (single-element, ±0, ±inf, NaN in any position,
   constant): all agree across interpreted and compiled/native modes and match
   scipy/numpy. The **only** cross-mode divergence is the empty input vector —
@@ -123,8 +128,9 @@ Sub-slices (T2.1 first; T2.2/T2.3/T2.4 then parallelize; T2.6 closes):
   documented and pinned in
   [`docs/issues/ppstats-empty-vector-divergence.md`](docs/issues/ppstats-empty-vector-divergence.md).
   No signed-zero divergence was found (numpy `mean([-0.0,-0.0])` is `+0.0`).
-- **T2.3 — Distribution edge cases / invalid params** · `Active` (matrix pinned;
-  parity blocked on #36). The PyPI postpyc 0.3.0 matrix covers all 18 kernels:
+- **T2.3 — Distribution edge cases / invalid params** · matrix complete; parity
+  `Blocked` on #36 and tail accuracy tracked in ppspecial#11. The matrix covers
+  all 18 kernels:
   invalid scale, signed zero, PPF bounds, NaN arguments, and infinite `x`.
   NaN PPF arguments now propagate before sentinel branches in both modes.
   Finite-invalid scale and out-of-range `q` remain pinned debt; zero-scale
@@ -134,17 +140,17 @@ Sub-slices (T2.1 first; T2.2/T2.3/T2.4 then parallelize; T2.6 closes):
   Both required lanes verified against ppspecial 0.1.2 (`435ecfe`): lane 1 with
   postpyc 0.3.0 from PyPI, lane 2 with upstream postpython `main` at
   `13bcf303dac44a6f93c60d0d77acc900cf1f6335` (local `main`, `origin/main`, and
-  live GitHub `main` all reconcile to that SHA; a detached worktree at it was
-  built fresh). The committed exhaustive probe spans 7,272 pins (12 × 342
-  PDF/CDF plus 6 × 528 PPF), including all location/scale infinities, both
-  uniform boundaries, `inf x` with invalid scale, and signed-zero equality.
+  live GitHub `main` all reconcile to that SHA; a source archive at it was
+  built fresh). The committed exhaustive probe spans 12,168 pins (12 × 438
+  PDF/CDF plus 6 × 1,152 PPF), including all location/scale infinities, finite
+  ±1e10 x extremes, both uniform boundaries, `inf x` with invalid scale,
+  signed-zero equality, and explicit normal-PPF tail probabilities.
   Both lanes pass the full matrix, compile `build-native` and `build-ext` (27
   ufuncs), and pass the baseline accuracy reports. Live SciPy 1.18.0 validates
-  all 7,272 hardcoded reference outcomes under strict signed-zero comparison
-  (0 artifact mismatches; 3,214 interpreted and 2,874 native strict
-  divergences from SciPy: 3,035/2,695 blocker-tagged invalid-domain #36 rows,
-  plus 179 shared rows within published tolerances — 92 of those have
-  non-finite `loc`/`scale` and only 87 are genuinely valid-domain).
+  all 12,168 hardcoded reference outcomes (0 artifact mismatches).
+  Beyond-tolerance differences are 4,636 interpreted and 4,194 native, all
+  explicitly classified as #36 or ppspecial#11 debt; 858 outcomes differ
+  between execution modes.
 - **T2.4 — Long-vector summation decision** · `Active` (split into a/b/c).
   Decision recorded in
   [`docs/target-2-summation-decision.md`](docs/target-2-summation-decision.md),
@@ -173,31 +179,42 @@ Sub-slices (T2.1 first; T2.2/T2.3/T2.4 then parallelize; T2.6 closes):
   pinned bit-exactly. `gmean`/`hmean` and negative-order moments stay naive as a
   recorded scope boundary.
 
-  **T2.4a/T2.4b accuracy work is landed; the throughput objective FAILED and
-  remains unresolved.** Regression-vs-naive and absolute-gap-vs-numpy are tracked
+  **T2.4a/T2.4b accuracy work is landed; the throughput objective remains
+  unresolved.** Regression-vs-naive and absolute-gap-vs-numpy are tracked
   as two separate numbers, and the second is the actual goal. Native n=10^6
   pairwise measures **1.264x / 1.239x / 1.254x** naive for cutoffs 64 / 128 / 256
   — cutoff 128 is selected as cheapest, but **every cutoff breaches the plan's
   1.15x regression guard**, and the absolute gap versus `numpy.mean` is not
   improved. This is recorded as a performance failure, not a passing result;
-  guarded Neumaier `_mean` also costs ~4.4x naive interpreted. **T2.4c is
-  therefore open** for long-mean throughput, and must not weaken T2.4b's
-  accuracy. Target 2 must not flip to `Done` on the strength of the accuracy work
-  alone.
+  guarded Neumaier `_mean` also costs ~4.4x naive interpreted.
 
-  Provenance: lane 1 is satisfied — the pixi `dev` environment resolves PyPI
-  `postpyc 0.3.0` against ppspecial 0.1.2 (`435ecfe`). Lane 2 is **owed**: live
-  upstream postpython `main` is currently
-  `13bcf303dac44a6f93c60d0d77acc900cf1f6335` (the same SHA T2.3 recorded, so it
-  is genuinely current rather than a stale reuse), but the local submodule sits
-  at `661e5f2`, so lane 2 needs a freshly built reconciled worktree and cannot be
-  claimed from this checkout. T2.6 owns that gate.
+  The bounded **T2.4c source experiment is complete**, but T2.4c's throughput
+  objective is not. A committed probe compiles serial-unroll, two-lane, and
+  four-lane guarded-Neumaier candidates, applies 36 correctness gates, and
+  measures all six timing orders with raw dispersion. Results vary enough
+  between runs and compiler lanes that no source candidate is a reproducible
+  material winner. The recorded final runs place selected/native naive at
+  1.338x–1.388x, but repeated runs on a loaded machine span roughly 1.18x–1.60x,
+  so only the 3.0x hard guard — not a tight band — is supported evidence.
+  NumPy/selected stays roughly 0.22x–0.40x. Production stays serial guarded
+  Neumaier. The optimized-C
+  investigation is an unfiled draft and must not be reported as upstream.
+
+  Provenance: both required lanes pass on the final source. Lane 1 is PyPI
+  `postpyc 0.3.0` with no `direct_url.json`; lane 2 resolves `postpyc` and
+  `postyp` from upstream `main` source at
+  `13bcf303dac44a6f93c60d0d77acc900cf1f6335`. Both use ppspecial 0.1.2
+  (`435ecfe`) and pass routine/long tests, native/prefix/extension builds,
+  capability probes, accuracy/summation/performance reports, and both mutation
+  surfaces. The workspace sibling's `HEAD` remains unrelated `661e5f2`.
 - **T2.5 — `norm_ppf`/`ndtri` accuracy** · `Blocked`, coordinated with
   ppspecial and optional in T2. ppstats re-verifies after an upstream `ndtri`
   improvement; do not weaken the current absolute envelope meanwhile.
-- **T2.6 — Docs consolidation + flip to `Done`** · `Later`. Publish the final
-  accuracy/domain results, reconcile upstream issues, complete packaging
-  acceptance, and record both compiler lanes and exact dependency SHAs.
+- **T2.6 — Docs consolidation / completion gate** · `Active`. Documentation,
+  issue reconciliation, adversarial package acceptance, and the final both-lane
+  evidence are present. Target 2 does not flip to `Done`: #36/PR #43 and
+  ppspecial#11 remain upstream blockers, the NumPy-throughput goal is unresolved,
+  and the scalar-reduction investigation remains an unfiled draft.
 
 ## Target 3: Distributions via ppspecial (cross-package POST)
 
@@ -217,12 +234,16 @@ dependency and all build targets pass its installed source root as a POST
 `search_path` until #14 lands.
 
 Accuracy: normal CDF inherits ppspecial's erfc error bound (<1.2e-7
-absolute), and normal CDF/PPF match scipy 1.18.0 references within 2e-7
-relative on the test cases. The inherited bound is absolute (~2.5e-7 ×
-scale for the PPF), so relative error is unbounded at `norm_ppf`'s zero
-crossing — Target 2's harness must compare `atol + rtol*|ref|`.
-Direct-formula PDFs and all other CDF/PPFs match within 1e-12 relative. Compiled and interpreted modes agree within
-1e-13 relative across the test grid.
+absolute), and central normal PPF test cases use an absolute ~2.5e-7 × scale
+envelope. Relative error is unbounded at `norm_ppf`'s zero crossing, while
+ppspecial 0.1.2 separately violates the central envelope in the valid tails
+([ppspecial#11](https://github.com/openteams-ai/ppspecial/issues/11)).
+Target 2 pins both facts without widening the central tolerance.
+Direct-formula PDFs and all other CDF/PPFs match within 1e-12 relative.
+Compiled and interpreted modes agree within 1e-13 relative across the baseline
+valid-domain grid. That is not a domain-wide claim: the exhaustive edge registry
+records 858 outcome differences between the two modes, each pinned and
+classified.
 
 Compatibility boundary: `scale > 0` and `q in [0, 1]` are current
 preconditions. Unbounded PPF endpoints use ±1e308 sentinels until

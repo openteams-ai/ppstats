@@ -1,4 +1,7 @@
-# postpyc issue — DRAFT, not yet filed (2026-07-15)
+# postpyc issue — filed as postpython #40
+
+Filed: [openteams-ai/postpython#40](https://github.com/openteams-ai/postpython/issues/40)
+on 2026-07-21.
 
 Proposed title: "Interpreted no-numpy fallback calls @guvectorize kernels
 without their out parameter".

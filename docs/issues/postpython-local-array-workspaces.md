@@ -6,7 +6,7 @@ gap**, not an interpreted/compiled divergence: the affected source does not
 compile at all.
 
 Reproducers are committed and self-checking in
-[`scripts/probes/summation_capabilities.py`](../../scripts/probes/summation_capabilities.py)
+[`scripts/probes/summation_capabilities.py`](https://github.com/openteams-ai/ppstats/blob/main/scripts/probes/summation_capabilities.py)
 (probes `local_array_attribute` and `local_array_named_import`).
 
 ## Summary
@@ -102,7 +102,8 @@ not point at a route that `PP008` forecloses for the module in question.
 
 ## Status
 
-Not yet filed upstream. Reproducers verified in the repo's pixi `dev`
-environment; per the Working Rules they must also be confirmed against current
-upstream postpython `main` at a reconciled SHA before filing, so the report
-reflects live `main` rather than only the released compiler.
+Filed as
+[openteams-ai/postpython#51](https://github.com/openteams-ai/postpython/issues/51)
+on 2026-07-29. The self-checking probes were verified in both required lanes:
+released PyPI `postpyc 0.3.0` and reconciled current upstream `main` at
+`13bcf303dac44a6f93c60d0d77acc900cf1f6335`.

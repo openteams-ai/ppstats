@@ -137,9 +137,10 @@ PR #1 = ppspecial-style harness + descriptive-reduction gufuncs:
   call `expit`/`logit`. ppspecial v0.1.2 is a Git dependency pinned at
   `435ecfe`, and build/test entry points discover its installed source root
   for POST `search_paths` (postpython #14 workaround).
-- Normal CDF/PPF references pass at 2e-7 relative (inherited erfc
-  approximation); direct-formula kernels pass at 1e-12. Interpreted and
-  compiled modes agree at 1e-13 on the test grid.
+- Normal CDF and central PPF references pass their absolute envelopes;
+  direct-formula kernels pass at 1e-12. Interpreted and compiled modes agree
+  on the test grid. ppspecial 0.1.2's separate valid-tail `ndtri` defect is
+  tracked as ppspecial#11 and must not be hidden by the central-case tolerance.
 - Current preconditions are positive scale and q in [0,1]. Unbounded PPF
   endpoints use ±1e308, consistent with ppspecial, until postpython#36
   allows IEEE infinity constants. Full invalid-parameter behavior remains
@@ -185,8 +186,10 @@ PR #1 = ppspecial-style harness + descriptive-reduction gufuncs:
   parameter). Every descriptive reduction is unusable interpreted without
   numpy; scalar `@vectorize` distribution kernels are fine. Not fixable in
   ppstats without escape hatches. Reproducer drafted at
-  `docs/issues/postpyc-nonumpy-gufunc-fallback.md` (not yet filed); numpy
-  stays an optional extra (ppspecial parity), README documents the boundary.
+  `docs/issues/postpyc-nonumpy-gufunc-fallback.md`; filed as
+  [postpython#40](https://github.com/openteams-ai/postpython/issues/40).
+  numpy stays an optional extra (ppspecial parity), README documents the
+  boundary.
 - **PPF sentinel policy centralized** in `_unbounded_endpoint(q)` — plain
   POST helper, compiles when called from `@vectorize` kernels; single point
   of change when postpython#36 lands.
@@ -201,14 +204,16 @@ Standalone scipy-comparison harness (pixi env with scipy 1.18; separate
 project because scipy stays out of this repo's deps). All 27 kernels match
 scipy in both modes under an `atol + rtol*|ref|` comparison.
 
-- **Accuracy docs corrected: the ndtr/ndtri-inherited error is absolute,
-  not relative** (<1.2e-7 CDF; ~2.5e-7·scale PPF on a dense q grid vs
+- **Accuracy docs corrected: the central ndtr/ndtri-inherited error is
+  absolute, not relative** (<1.2e-7 CDF; ~2.5e-7·scale central PPF cases vs
   scipy 1.18). `norm_ppf` crosses zero at `q = ndtr(-loc/scale)`, where an
   absolute error of ~2.6e-7 measured as 7.8e-3 *relative* — a pure-rtol
-  check spuriously fails there. README, `_distributions.py` docstring, and
-  ROADMAP now state the absolute error model; pinned by
+  check spuriously fails there. That envelope is not domain-wide:
+  ppspecial#11 records broader tail error and a sentinel below `2.776e-17`.
+  README, `_distributions.py` docstring, and ROADMAP state both facts; pinned by
   `TestNorm.test_ppf_error_is_absolute_near_the_zero_crossing`. Target 2's
-  accuracy harness must use atol+rtol comparisons for all ppf kernels.
+  edge harness uses a scale-aware absolute normal-PPF tolerance and an explicit
+  allowlisted tail-debt classification.
 - Perf vs base scipy (native, linux-64): `skew`/`kurtosis`/`moment` 32–48×
   faster at every size; distributions 1.2–10× at N=1e6 (overhead-dominated
   2–21× at N=1e3). Losses worth Target-2/upstream attention: `mean` 0.4×
@@ -220,15 +225,15 @@ scipy in both modes under an `atol + rtol*|ref|` comparison.
 ## T2.3 distribution edge findings (2026-07-27)
 
 - The committed role-derived probe in `scripts/distribution_edge_probe.py`
-  produces 7,272 rows: 12 PDF/CDF kernels × 342 branch-straddling inputs and
-  6 PPF kernels × 528 `(q, loc, scale)` inputs. It crosses all 6 locations and
-  8 scales; x values include signed zero, infinities, NaN, `loc`, and
-  `nextafter` neighbors of `loc` and `loc + scale`; PPF q values include both
-  signed zeros, endpoints, their inside/outside neighbors, infinities, and
-  NaN. Its strict signed-zero comparator derives 590 cross-mode differences,
-  all `scale=-0.0/+0.0` PDF/CDF rows. Interpreted Python raises
-  `ZeroDivisionError` where compiled C returns the observed IEEE result,
-  including two exponential `-inf` rows.
+  produces 12,168 rows: 12 PDF/CDF kernels × 438 branch-straddling inputs and
+  6 PPF kernels × 1,152 `(q, loc, scale)` inputs. It crosses all 6 locations
+  and 8 scales; x values include signed zero, infinities, NaN, finite ±1e10
+  extremes, `loc`, and `nextafter` neighbors of `loc` and `loc + scale`; PPF
+  q values include both signed zeros, endpoints, their inside/outside
+  neighbors, infinities, NaN, and explicit values across both tails. Its
+  strict comparator derives 858 cross-mode outcomes, primarily zero-scale
+  PDF/CDF arithmetic where interpreted Python raises `ZeroDivisionError` and
+  compiled C returns the observed IEEE result.
 - Added `isnan(x/loc/scale)` guards before every PDF/CDF support branch and
   `isnan(q/loc/scale)` guards before every PPF endpoint condition. Each is
   compile-safe because it returns an input that is already NaN. Finite invalid
@@ -244,19 +249,17 @@ scipy in both modes under an `atol + rtol*|ref|` comparison.
     `postpyc.__file__` asserted to resolve inside the worktree. Note the
     workspace submodule's own detached `HEAD` is `661e5f2`, which is **not**
     `main` and was therefore not used as provenance.
-  - Both lanes: the full 7,272-row edge matrix passes in each mode;
+  - Both lanes: the full 12,168-row edge matrix passes in each mode;
     `build_native.py` compiles
     `_descriptive`, `_distributions`, package, header, manifest;
     `build_ext.py` registers 27 ufuncs; `accuracy_report.py` passes in
     interpreted and native modes.
-  - Live SciPy cross-check: all 7,272 hardcoded SciPy expectations in
+  - Live SciPy cross-check: all 12,168 hardcoded SciPy expectations in
     `DISTRIBUTION_EDGE_CASES` re-evaluate against SciPy 1.18.0 with strict
     signed-zero comparison: 0 artifact mismatches and 0 evaluation errors.
-    Strict comparison differs from SciPy on 3,214 interpreted rows and 2,874
-    native rows: 3,035 and 2,695 carry a `blocker` and are invalid-domain #36
-    debt. The remaining 179 (same set in both modes) violate no published
-    tolerance, but only 87 are genuinely valid-domain — 92 have non-finite
-    `loc`/`scale` and are untagged debt of the same #36 family, and 12 of the
-    valid-domain 87 are pure signed-zero differences rather than endpoint
-    sentinels or approximation error.
+    Beyond-tolerance differences are 4,636 interpreted rows and 4,194 native
+    rows; every one carries an explicit #36 or ppspecial#11 classification.
+    Strict outcome differences from SciPy are 4,741 interpreted and 4,299
+    native, leaving 105 per mode that are different only within the applicable
+    published tolerance.
   See `docs/issues/ppstats-distribution-invalid-domain.md` for the matrix.
