@@ -16,9 +16,11 @@ from _accuracy import (
     ACCURACY_CASES,
     DISTRIBUTION_EDGE_CASES,
     AccuracyCase,
+    DistributionEdgeCase,
     ExpectedOutcome,
     ReferenceUnavailable,
     compare,
+    distribution_outcome_matches_scipy,
     expected_outcomes_match,
     reference_for,
     run_case,
@@ -28,7 +30,11 @@ from _accuracy import (
 from scripts.distribution_edge_probe import (
     LOCS,
     PPF_QS,
+    ProbeInput,
     SCALES,
+    _FINITE_EXTREMES,
+    _NDTRI_DEBT_QS,
+    _blocker,
     exhaustive_inputs,
     float_token,
     x_values,
@@ -192,6 +198,80 @@ def test_registry_and_comparator_have_exact_tolerance_policy():
     assert set(policy.values()) == {(1e-12, 1e-14)}
 
 
+# The probabilities where ppspecial 0.1.2's ndtri is observed to leave its
+# published envelope, restated independently of the probe module.  Deriving
+# these from `_NDTRI_DEBT_QS` would make every guard below pass for an
+# arbitrarily wide allowlist.
+OBSERVED_NDTRI_DEBT_QS = frozenset(
+    {
+        math.nextafter(0.0, math.inf),
+        1.0e-300, 1.0e-100, 1.0e-20, 1.0e-17, 1.0e-16, 1.0e-15, 1.0e-12,
+    }
+)
+
+
+def test_ndtri_debt_allowlist_is_pinned_to_the_observed_probabilities():
+    """The tag must not be derivable from "interior" or "tail" alone.
+
+    A derived allowlist would cover probabilities that match SciPy exactly
+    today, so a future regression at one of them would be absorbed as recorded
+    debt instead of failing regeneration.
+    """
+
+    assert set(_NDTRI_DEBT_QS) == OBSERVED_NDTRI_DEBT_QS
+    assert _NDTRI_DEBT_QS < frozenset(q for q in PPF_QS if 0.0 < q < 1.0)
+
+
+@pytest.mark.parametrize(
+    "q",
+    # Every probed interior probability outside the observed set, plus one
+    # off-grid value.  Parametrized from `PPF_QS` minus the independent literals
+    # rather than minus `_NDTRI_DEBT_QS`: a widened allowlist must fail these
+    # cases, not silently deselect them.
+    sorted(frozenset(q for q in PPF_QS if 0.0 < q < 1.0) - OBSERVED_NDTRI_DEBT_QS)
+    + [0.25],
+)
+def test_ndtri_blocker_cannot_hide_an_interior_norm_ppf_regression(q):
+    # loc and scale are drawn from LOCS/SCALES so this is an input triple the
+    # generator really emits, not just a really-emitted probability.
+    case = ProbeInput("norm_ppf", (q, 0.0, 2.0))
+    scipy = ("value", float_token(0.0))
+    regressed = ("value", float_token(1.0))
+
+    with pytest.raises(
+        RuntimeError,
+        match="unclassified beyond-tolerance SciPy difference",
+    ):
+        _blocker(case, scipy, regressed, regressed)
+
+
+def test_norm_ppf_edge_tolerance_scales_with_distribution_scale():
+    case = DistributionEdgeCase(
+        case_id="synthetic-small-scale",
+        name="norm_ppf",
+        inputs=(0.5, 0.0, 1.0e-300),
+        reference_call="synthetic",
+        scipy=ExpectedOutcome("value", value=0.0),
+        interpreted=ExpectedOutcome("value", value=1.0e-14),
+        native=ExpectedOutcome("value", value=1.0e-14),
+    )
+
+    assert not distribution_outcome_matches_scipy(case, case.interpreted)
+
+
+@pytest.mark.parametrize("name,q", [("uniform_ppf", 0.0), ("expon_ppf", 0.0)])
+def test_endpoint_blocker_cannot_hide_a_bounded_ppf_regression(name, q):
+    case = ProbeInput(name, (q, 0.0, 1.0))
+    scipy = ("value", float_token(0.0))
+    regressed = ("value", float_token(1.0))
+
+    with pytest.raises(
+        RuntimeError,
+        match="unclassified beyond-tolerance SciPy difference",
+    ):
+        _blocker(case, scipy, regressed, regressed)
+
+
 def test_every_hardcoded_case_passes_interpreted_modules():
     descriptive = importlib.import_module("ppstats._descriptive")
     distributions = importlib.import_module("ppstats._distributions")
@@ -295,6 +375,7 @@ def test_run_case_accepts_one_native_style_module():
 
 
 def test_distribution_edge_registry_has_required_domain_coverage():
+    assert _FINITE_EXTREMES == (-1.0e10, 1.0e10)
     assert tuple(float_token(value) for value in SCALES) == (
         "-inf", "-0x1.0000000000000p+1", "-0.0", "+0.0",
         "0x1.56e1fc2f8f359p-997", "0x1.0000000000000p+1", "+inf", "nan",
@@ -304,8 +385,15 @@ def test_distribution_edge_registry_has_required_domain_coverage():
     )
     assert tuple(float_token(value) for value in PPF_QS) == (
         "-inf", "-0x0.0000000000001p-1022", "-0.0", "+0.0",
-        "0x0.0000000000001p-1022", "0x1.0000000000000p-1",
-        "0x1.fffffffffffffp-1", "0x1.0000000000000p+0",
+        "0x0.0000000000001p-1022", "0x1.56e1fc2f8f359p-997",
+        "0x1.bff2ee48e0530p-333", "0x1.79ca10c924223p-67",
+        "0x1.70ef54646d497p-57", "0x1.cd2b297d889bcp-54",
+        "0x1.203af9ee75616p-50", "0x1.19799812dea11p-40",
+        "0x1.b7cdfd9d7bdbbp-34", "0x1.4f8b588e368f1p-17",
+        "0x1.0000000000000p-1", "0x1.fffeb074a771dp-1",
+        "0x1.ffffffff24190p-1", "0x1.fffffffffdcd1p-1",
+        "0x1.ffffffffffff7p-1", "0x1.fffffffffffffp-1",
+        "0x1.0000000000000p+0",
         "0x1.0000000000001p+0", "+inf", "nan",
     )
     for loc in LOCS:

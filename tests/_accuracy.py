@@ -25,6 +25,7 @@ NORM_CDF_RTOL = 0.0
 NORM_CDF_ATOL = 1.2e-7
 NORM_PPF_RTOL = 0.0
 NORM_PPF_ATOL = 5e-7
+NORM_PPF_ATOL_PER_SCALE = 2.5e-7
 
 
 class ReferenceUnavailable(RuntimeError):
@@ -491,7 +492,12 @@ class ExpectedOutcome:
 
 @dataclass(frozen=True)
 class DistributionEdgeCase:
-    """A pinned distribution-domain outcome in both ppstats execution modes."""
+    """A pinned distribution-domain outcome in both ppstats execution modes.
+
+    ``blocker`` is the mandatory classification for any outcome that differs
+    from the recorded SciPy value beyond the kernel's documented tolerance.
+    It is ``None`` only when both modes are within that tolerance.
+    """
 
     case_id: str
     name: str
@@ -541,6 +547,44 @@ def expected_outcomes_match(got: ExpectedOutcome, expected: ExpectedOutcome) -> 
         return True
     assert got.value is not None
     return _outcome_matches(got.value, expected)
+
+
+def distribution_outcome_matches_scipy(
+    case: DistributionEdgeCase, outcome: ExpectedOutcome
+) -> bool:
+    """Apply the checked-in SciPy tolerance policy without importing SciPy.
+
+    Normal CDF/PPF inherit ppspecial's documented absolute-error bounds.  All
+    other distribution values use the default relative/absolute comparator;
+    exact non-finite categories and exception types remain exact.
+    """
+
+    reference = case.scipy
+    if outcome.kind != reference.kind:
+        return False
+    if outcome.kind == "raises":
+        return outcome.exception_type is reference.exception_type
+    if outcome.kind != "value":
+        return True
+
+    assert outcome.value is not None and reference.value is not None
+    rtol = GENERAL_RTOL
+    atol = NORM_CDF_ATOL if case.name == "norm_cdf" else GENERAL_ATOL
+    scale = case.inputs[2]
+    if case.name == "norm_ppf" and math.isfinite(scale):
+        atol = NORM_PPF_ATOL_PER_SCALE * abs(scale)
+    if case.name in {"norm_cdf", "norm_ppf"}:
+        rtol = 0.0
+    return compare(outcome.value, reference.value, rtol=rtol, atol=atol).passed
+
+
+def distribution_scipy_mismatching_modes(case: DistributionEdgeCase) -> tuple[str, ...]:
+    """Return modes whose pinned outcomes need a compatibility classification."""
+
+    return tuple(
+        mode for mode in ("interpreted", "native")
+        if not distribution_outcome_matches_scipy(case, getattr(case, mode))
+    )
 
 
 def run_distribution_edge_case(

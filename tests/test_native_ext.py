@@ -272,6 +272,44 @@ def test_distribution_cdf_ppf_array_roundtrip(native):
     )
 
 
+def test_native_distribution_tail_and_standardized_support_regressions(native):
+    ppf_names = (
+        "norm_ppf", "logistic_ppf", "expon_ppf", "uniform_ppf",
+        "laplace_ppf", "cauchy_ppf",
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        for name in ppf_names:
+            got = getattr(native, name)(np.array([-np.inf, np.inf]), 0.0, 1.0)
+            assert np.all(np.isnan(got)), (name, got)
+
+    assert native.expon_pdf(-1e-300, 0.0, 1e300) == 1e-300
+    assert native.expon_cdf(-1e-300, 0.0, 1e300) == 0.0
+    assert native.expon_pdf(1e10, 0.0, -1.0) == 0.0
+    assert native.expon_cdf(1e10, 0.0, -1.0) == 0.0
+
+    np.testing.assert_allclose(
+        native.cauchy_cdf(np.array([-1e10, -1e100, -1e300]), 0.0, 1.0),
+        np.array([3.183098861837907e-11, 3.183098861837907e-101,
+                  3.183098861837907e-301]),
+        rtol=1e-15,
+        atol=0.0,
+    )
+    np.testing.assert_allclose(
+        native.cauchy_ppf(np.array([1e-16, 1e-17, 1e-300]), 0.0, 1.0),
+        np.array([-3183098861837907.0, -3.1830988618379064e16,
+                  -3.183098861837907e299]),
+        rtol=1e-15,
+        atol=0.0,
+    )
+    assert native.cauchy_cdf(1e10, 0.0, 1.0) == pytest.approx(
+        0.999999999968169, rel=1e-15, abs=0.0
+    )
+    assert native.cauchy_ppf(np.nextafter(1.0, 0.0), 0.0, 1.0) == pytest.approx(
+        2867080569611329.5, rel=1e-15, abs=0.0
+    )
+
+
 @pytest.mark.parametrize(
     "case", DISTRIBUTION_EDGE_CASES, ids=lambda case: case.case_id
 )
