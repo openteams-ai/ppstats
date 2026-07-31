@@ -47,19 +47,23 @@ norm_cdf(1.5, 0.5, 2.0)       # 0.69146247... (x, loc, scale)
 logistic_ppf(0.8, 0.5, 2.0)   # 3.27258872... (q, loc, scale)
 ```
 
-Normal CDF/PPF accuracy is inherited from `ppspecial`, whose ndtr/ndtri
-error bound is **absolute**, not relative: measured against SciPy 1.18 on a
-dense grid, `<1.2e-7` for the CDF and `~2.5e-7 * scale` for the PPF.
-Reference cases pass at `2e-7` relative, but near `norm_ppf`'s zero
-crossing (`q = ndtr(-loc/scale)`) relative error is unbounded — compare
-with `atol + rtol*|ref|`, never pure rtol. Other distribution kernels
-match SciPy references to `1e-12` relative on the test grid. `scale > 0` is
-the valid domain. Invalid-scale behavior is deliberately pinned but is not yet
-SciPy-compatible; finite out-of-range PPF `q` values temporarily fold to the
-corresponding endpoint result. Valid unbounded PPF endpoints use exact
-`±1e308` sentinels until POST Python can lower IEEE infinity constants. NaN
-inputs propagate, including through PPF endpoint branches; PDFs tend to `0`
-and CDFs to `0`/`1` at infinite `x`. See
+Normal CDF/PPF accuracy is inherited from `ppspecial`. The CDF stays below
+`1.2e-7` absolute error against SciPy 1.18. Central PPF cases use an absolute
+`~2.5e-7 * scale` envelope, including the zero crossing where relative error
+is unbounded, but that is **not** a domain-wide guarantee in ppspecial 0.1.2:
+`ndtri` has broader tail error and returns its sentinel for probabilities at
+or below roughly `2.8e-17`. The checked-in edge registry classifies those
+deliberately sampled valid-tail violations as
+[`ppspecial#11`](https://github.com/openteams-ai/ppspecial/issues/11) debt
+instead of weakening the central-case tolerance. Other distribution kernels
+match SciPy references to `1e-12` relative on the test grid.
+
+`scale > 0` is the valid domain. Invalid-scale behavior is deliberately pinned
+but is not yet SciPy-compatible; finite out-of-range PPF `q` values temporarily
+fold to the corresponding endpoint result. Valid unbounded PPF endpoints use
+exact `±1e308` sentinels until POST Python can lower IEEE infinity constants.
+NaN inputs propagate, including through PPF endpoint branches; PDFs tend to
+`0` and CDFs to `0`/`1` at infinite `x`. See
 [`docs/issues/ppstats-distribution-invalid-domain.md`](docs/issues/ppstats-distribution-invalid-domain.md)
 for the full pinned matrix and #36 follow-up.
 

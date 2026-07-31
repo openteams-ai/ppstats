@@ -1,11 +1,11 @@
 # Target 2 — Accuracy & Compatibility Harness: work breakdown
 
-Target 2 and T2.1 are **`Active`**. This stacked PR is policy-only: existing
-hardcoded tests, the `norm_ppf` zero-crossing regression, and
-`../ppstats-bench` are groundwork, but the planned shared registry, comparator,
-and report are not complete until implementation PRs land. The scope follows
-ppspecial Target 3 (still `Ready`) and the accuracy requirements in the
-PostSciPy roadmap.
+Target 2 is **`Active`**; T2.1 is implemented. The shared registry, comparator,
+reports, domain matrices, packaging gate, and bounded source-level summation
+experiment have landed. Named upstream compatibility/accuracy debt and the
+long-mean NumPy-throughput goal remain unresolved, so this document must not be
+read as a Target 2 completion claim. Exact final-source results are recorded in
+[`target-2-verification.md`](target-2-verification.md).
 
 ## Required verification lanes
 
@@ -28,20 +28,23 @@ from the fresh recorded build in each required lane.
 
 ## Relationship to `../ppstats-bench`
 
-`ppstats-bench` remains the external, scipy-linked performance and cross-check
-harness. Target 2's in-repo path is scipy-free by default: deterministic
-hardcoded scipy 1.18 references, with a lazy opt-in live-scipy mode. T2.1 plans
-the canonical baseline-case registry/report foundation; it is not the complete
-domain-wide accuracy table, which later slices populate.
+`ppstats-bench` remains an exploratory external SciPy comparison. It can
+silently skip native execution and therefore is not an acceptance gate.
+Target 2's authoritative in-repo path is SciPy-free by default: deterministic
+hardcoded SciPy 1.18 references, with a lazy opt-in live-SciPy mode. The
+in-repo performance report requires a fresh local native extension and returns
+nonzero on setup or hard-guard failure.
 
 ## Accuracy contract
 
 - Published tolerances are compatibility contracts and must not be weakened.
 - General and direct-formula cases target `1e-12` relative error, with
   case-specific absolute tolerances where values are zero or near zero.
-- Normal CDF and PPF cases use their documented inherited absolute envelopes
-  (CDF below `1.2e-7`; PPF approximately `2.5e-7 * scale`), not an unsuitable
-  relative-only test near the PPF zero crossing.
+- Normal CDF and central PPF cases use their documented absolute envelopes
+  (CDF below `1.2e-7`; central PPF approximately `2.5e-7 * scale`), not an
+  unsuitable relative-only test near the PPF zero crossing. Deliberately
+  sampled valid-tail violations are classified as ppspecial#11 debt; they do
+  not widen the central tolerance or license arbitrary interior regressions.
 - The generic comparator uses `|got-ref| <= atol + rtol*|ref|` and treats
   `+0.0` and `-0.0` as numerically equal by default. `AccuracyCase` and the
   comparator will expose explicit case-level signed-zero checking for T2.2.
@@ -87,7 +90,7 @@ remains coordinated with ppspecial. T2.6 closes the target.
 
 ## T2.1 — Accuracy-harness foundation
 
-**Status:** `Active`
+**Status:** `Done`
 
 **Goal:** define and implement the canonical baseline-case registry, comparator,
 and report that later slices extend. T2.1 does not claim complete domain-wide
@@ -105,10 +108,9 @@ coverage or a final per-function accuracy table.
     return nonzero.
   - Local path/mtime diagnostics for native artifacts, clearly separated from
     the authoritative fresh-build provenance recorded for both compiler lanes.
-- **Out of scope:** kernel changes, complete edge/domain coverage, long-vector
-  accuracy decisions, and any claim that executable implementation has already
-  landed.
-- **Planned implementation files:** `tests/_accuracy.py`,
+- **Out of scope:** kernel changes, complete edge/domain coverage, and
+  long-vector accuracy decisions.
+- **Implementation files:** `tests/_accuracy.py`,
   `scripts/accuracy_report.py`, related accuracy tests, and roadmap updates.
 - **DoD:** the registry matches the public export inventory; baseline tables run
   in interpreted and fresh-native modes in both compiler lanes; the
@@ -118,7 +120,7 @@ coverage or a final per-function accuracy table.
 
 ## T2.2 — Reduction edge cases (empty, single-element, ±0, ∞, NaN)
 
-**Status:** `Active`
+**Status:** implementation complete; scalar-empty parity `Blocked` on #36
 
 **Goal:** pin domain behavior for the nine descriptive kernels beyond the
 baseline vectors.
@@ -156,7 +158,8 @@ build.
 
 ## T2.3 — Distribution edge cases and invalid parameters
 
-**Status:** `Active`; parity partly `Blocked` on #36
+**Status:** matrix complete; parity `Blocked` on #36 and tail accuracy tracked
+in ppspecial#11
 
 **Goal:** define and pin the compatibility boundary for the 18 distribution
 kernels.
@@ -167,8 +170,9 @@ crosses every kernel with all 6 locations and 8 scales. For every `(loc,
 scale)` it uses signed zero, infinities, NaN, `loc`, `nextafter` neighbors of
 `loc`, and (for every PDF/CDF) `nextafter` neighbors of `loc + scale`; PPFs
 also use both signed zeros, both endpoints, their inside/outside neighbors,
-infinities, and NaN. The resulting 7,272 pins are 12 × 342 PDF/CDF inputs plus
-6 × 528 PPF inputs. All NaN arguments propagate, including `loc`/`scale` at
+infinities, NaN, and explicit normal-tail probabilities. The resulting 12,168
+pins are 12 × 438 PDF/CDF inputs plus 6 × 1,152 PPF inputs. All NaN arguments
+propagate, including `loc`/`scale` at
 PPF endpoint and out-of-range branches. There are 590 per-mode differences,
 all zero-scale PDF/CDF arithmetic paths: ordinary Python raises
 `ZeroDivisionError`; compiled C returns the observed IEEE result. This includes
@@ -194,20 +198,15 @@ and live GitHub `main` all reconcile and a detached worktree at that SHA was
 built fresh. Each lane passes the full edge suite, compiles via
 `build_native.py` and `build_ext.py` (27 ufuncs), and passes the baseline
 accuracy report in both interpreted and native modes. The registry-derived
-count is 7,272 hardcoded SciPy outcomes; live SciPy 1.18.0 re-evaluates them
-with strict signed-zero comparison at 0 artifact mismatches and 0 evaluation
-errors. Against SciPy, the pinned ppstats behavior differs on 3,214
-interpreted rows and 2,874 native rows: 3,035 and 2,695 respectively carry a
-`blocker` and are invalid-domain #36 debt. The remaining 179 (the same set in
-both modes) violate no published tolerance, but the "valid-domain" label
-applies to only 87 of them — 92 have non-finite `loc`/`scale` and are untagged
-debt of the same #36 family, and 12 of the 87 are pure signed-zero differences
-rather than endpoint sentinels or approximation error.
+count is 12,168 hardcoded SciPy outcomes; live SciPy 1.18.0 re-evaluates them
+at 0 artifact mismatches. Beyond-tolerance differences are 4,636 interpreted
+and 4,194 native, all classified as #36 or ppspecial#11 debt. The strict
+interpreted/native matrix contains 858 cross-mode outcomes.
 
 ## T2.4 — Long-vector summation decision
 
-**Status:** `Active`; split into T2.4a (decision evidence) / T2.4b
-(implementation) / T2.4c (throughput, conditional)
+**Status:** T2.4a/T2.4b and the bounded T2.4c source experiment are complete;
+the NumPy-throughput objective remains `Active`
 
 **Goal:** address naive summation's `O(n*epsilon)` error growth and the observed
 long-vector `mean` performance gap.
@@ -217,7 +216,7 @@ long-vector `mean` performance gap.
 [`target-2-summation-capabilities.md`](target-2-summation-capabilities.md).
 Summary: guarded Neumaier for `_mean`, recursive blocked pairwise for `_sumsq`.
 
-**Capability findings** (dev env; both lanes still owed). Self-recursion,
+**Capability findings** (verified in both required lanes). Self-recursion,
 dynamic two-bound `range(lo, hi)`, `while`, and `isfinite`/`isnan`/`isinf` all
 lower correctly. Local array workspaces do not, and cannot — `np.zeros` is not
 lowered (`PP900`) and numpy cannot be ingested by POST at all (`PP008`), so the
@@ -255,6 +254,16 @@ Still naive after this slice, as a recorded scope boundary rather than an
 oversight: `gmean` and `hmean` (sums of logarithms and of reciprocals), and
 `moment`'s negative-order reciprocal-power path.
 
+**T2.4c result.** A committed disposable probe compiles serial-unroll,
+two-lane, and four-lane guarded-Neumaier candidates, applies 36 exact and
+non-finite correctness gates, and balances all six timing orders with raw
+dispersion. Candidate ratios vary materially between runs and compiler lanes;
+none is a reproducible selection-grade win. Production remains serial guarded
+Neumaier. Selected/native-naive passes the 3.0x hard guard in both final lanes,
+but NumPy/selected remains roughly 0.22x–0.40x across repeated runs on a
+loaded machine. The optimized-assembly
+investigation is a local draft, not a filed upstream report.
+
 ## T2.5 — `norm_ppf` / `ndtri` accuracy
 
 **Status:** `Blocked`; coordinated with ppspecial and optional in T2
@@ -266,12 +275,12 @@ remain outside Target 2's critical path.
 
 ## T2.6 — Documentation consolidation and flip to `Done`
 
-**Status:** `Later`
+**Status:** `Active`
 
-Fold the completed domain/accuracy results into README and docstrings, reconcile
-upstream issues, complete the packaging acceptance checks, and mark Target 2
-`Done` only after recording successful verification in both required compiler
-lanes, including exact upstream-main and dependency SHAs.
+The domain/accuracy results, issue statuses, adversarial package acceptance,
+and final both-lane evidence are recorded. Target 2 remains `Active` because
+#36/PR #43, ppspecial#11, and the NumPy-throughput goal remain unresolved; the
+scalar-reduction investigation is still an unfiled draft.
 
 ---
 
@@ -285,5 +294,9 @@ otherwise delay the viable accuracy improvement.
 
 - **postpython #36:** NaN/∞ constants fail to lower; relevant to T2.2/T2.3.
 - **postpython #14:** cross-package dependency resolution and wheel story.
-- **postpyc no-numpy gufunc fallback:** file the existing reproducer in T2.6.
-- **ppspecial `ndtri`:** coordinated accuracy work for T2.5.
+- **postpyc no-numpy gufunc fallback:** filed as
+  [postpython#40](https://github.com/openteams-ai/postpython/issues/40).
+- **postpython local array workspaces:** filed as
+  [postpython#51](https://github.com/openteams-ai/postpython/issues/51).
+- **ppspecial `ndtri`:** tracked as
+  [ppspecial#11](https://github.com/openteams-ai/ppspecial/issues/11).
