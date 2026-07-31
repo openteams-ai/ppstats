@@ -201,7 +201,9 @@ def expon_ppf(q: f64, loc: f64, scale: f64) -> f64:
     if isinf(q):
         return q - q
     if q <= 0.0:
-        return loc
+        # `loc + scale * 0.0`, not a bare `loc`: the support's lower endpoint
+        # must carry scale, so a negative-zero loc yields +0.0 as SciPy does.
+        return loc + scale * 0.0
     if q >= 1.0:
         return _unbounded_endpoint(q)
     return loc - scale * log1p(-q)
@@ -255,7 +257,7 @@ def uniform_ppf(q: f64, loc: f64, scale: f64) -> f64:
     if isinf(q):
         return q - q
     if q <= 0.0:
-        return loc
+        return loc + scale * 0.0
     if q >= 1.0:
         return loc + scale
     return loc + scale * q
@@ -301,7 +303,10 @@ def laplace_ppf(q: f64, loc: f64, scale: f64) -> f64:
         return q - q
     if q <= 0.0 or q >= 1.0:
         return _unbounded_endpoint(q)
-    if q < 0.5:
+    # `q <= 0.5`, matching SciPy's branch boundary: routing the median through
+    # the subtracting branch computes loc - scale * 0.0, which keeps a negative
+    # zero loc negative where SciPy returns +0.0.
+    if q <= 0.5:
         return loc + scale * log(2.0 * q)
     return loc - scale * log(2.0 * (1.0 - q))
 
@@ -354,9 +359,15 @@ def cauchy_ppf(q: f64, loc: f64, scale: f64) -> f64:
     if q <= 0.0 or q >= 1.0:
         return _unbounded_endpoint(q)
     if q < 0.5:
-        # q - 0.5 rounds away tiny q values; the reciprocal-tail identity
-        # retains all of their information and lowers to ordinary POST libm.
+        # q - 0.5 rounds tiny q away entirely; the reciprocal-tail identity
+        # keeps them and lowers to ordinary POST libm.  Near q = 0.5 it instead
+        # reproduces SciPy's own error in forming an argument close to pi/2, so
+        # this trades true-value accuracy there for SciPy agreement, which is
+        # what a compatibility package owes its callers.
         return loc + scale * (-1.0 / tan(PI * q))
     if q > 0.5:
         return loc + scale * (1.0 / tan(PI * (1.0 - q)))
-    return loc
+    # Not a bare `loc`: the median must still carry scale through, so that a
+    # negative-zero loc yields +0.0 as SciPy does, and a non-finite scale
+    # propagates NaN instead of being silently dropped.
+    return loc + scale * 0.0

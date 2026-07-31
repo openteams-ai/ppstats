@@ -15,7 +15,9 @@ declared to require.
 """
 
 import argparse
+import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -181,8 +183,20 @@ def main() -> int:
     ]
 
     original = SOURCE.read_text()
+    original_stat = SOURCE.stat()
     backup = Path(tempfile.mkdtemp(prefix="mutcheck-")) / "_descriptive.py"
     backup.write_text(original)
+
+    # This harness overwrites a tracked source file, so restoration cannot rely
+    # on `finally` alone: default SIGTERM tears the interpreter down without
+    # unwinding, which is exactly how CI cancels a job, and would leave the
+    # working tree mutated.  Convert the signals we can catch into ordinary
+    # exceptions so the existing restore path runs.  SIGKILL remains unhandleable.
+    def _terminate(signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt(f"terminated by signal {signum}")
+
+    for _signum in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(_signum, _terminate)
 
     survivors = []
     try:
@@ -213,6 +227,11 @@ def main() -> int:
             print(f"      breaks: {breaks}")
     finally:
         shutil.copyfile(backup, SOURCE)
+        # Restore the original mtime as well as the content.  Copying alone
+        # leaves the file newer than any built extension, which trips the
+        # native-staleness guard in every report that follows and makes them
+        # exit nonzero for a source that never actually changed.
+        os.utime(SOURCE, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
 
     restored = SOURCE.read_text() == original
     if not restored:

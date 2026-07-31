@@ -2,6 +2,7 @@
 
 from itertools import permutations
 
+import numpy as np
 import pytest
 
 from scripts.summation_performance_report import (
@@ -52,5 +53,12 @@ def test_output_validation_rejects_wrong_value_before_timing():
 
 
 def test_output_validation_rejects_non_scalar_before_timing():
-    with pytest.raises(NativeUnavailable, match="returned shape"):
+    with pytest.raises(NativeUnavailable, match="expected a scalar"):
         _validate_timed_outputs({"broken": lambda: [1.0]}, reference=1.0)
+
+
+def test_output_validation_rejects_zero_d_array_before_timing():
+    with pytest.raises(NativeUnavailable, match="expected a scalar"):
+        _validate_timed_outputs(
+            {"broken": lambda: np.asarray(1.0)}, reference=1.0
+        )
