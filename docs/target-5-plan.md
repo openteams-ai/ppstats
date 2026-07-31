@@ -12,6 +12,16 @@ adversarially verified against the actual repo source and a live scipy
 1.18.0 install (not taken on faith), and corrected once as a result (see
 "Verification and corrections" below).
 
+**Frozen as a historical planning record** (matching `docs/target-2-plan.md`'s
+convention) — it reflects what was known at planning time. Two edge-case
+claims below are superseded by findings from the post-implementation code
+review: the "Edge behavior" table's `n == 2 exact ±1.0` row and the "Domain
+behavior" bullet in `ppstats/_correlation.py`'s module docstring both turned
+out to hold only within a bounded magnitude range, and `n == 1` turned out
+not to be a postpython#36 divergence at all. See
+[`docs/issues/ppstats-correlation-domain-boundary.md`](issues/ppstats-correlation-domain-boundary.md)
+and `ROADMAP.md`'s Target 5 section for the corrected, current statements.
+
 ## Algorithm
 
 **`_correlation.py` must be self-contained.** postpyc's compiler rejects
