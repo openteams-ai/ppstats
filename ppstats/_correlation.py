@@ -19,8 +19,16 @@ cannot call underscore-private helpers across a module boundary.
 Domain behavior
 ---------------
 Constant or non-finite inputs yield NaN.  Finite nonconstant pairs of length
-two return exact ``-1.0`` or ``1.0``.  Empty scalar reductions retain the
-interpreted/compiled NaN divergence documented for POST Python.
+two return exact ``-1.0`` or ``1.0`` *within the double-precision-safe
+magnitude range* (roughly a per-element deviation from the mean of
+``1e-162`` to ``1e150``); outside that range the direct sum-of-squares
+computation underflows or overflows before the length-two shortcut runs, and
+this kernel yields NaN where scipy still returns an exact value (see
+``docs/issues/ppstats-correlation-domain-boundary.md``).  A singleton input
+also yields NaN in both modes (scipy raises ``ValueError`` for ``n < 2``; see
+the same doc for why this is a domain choice, not the postpython#36 pattern).
+Empty scalar reductions retain the interpreted/compiled NaN divergence
+documented for POST Python (``docs/issues/ppstats-empty-vector-divergence.md``).
 """
 
 from postyp import Array, Float64, Int64

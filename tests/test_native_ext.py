@@ -219,6 +219,16 @@ def test_pearsonr_statistic_compiled_edge_cases(native):
         assert np.isnan(native.pearsonr_statistic([3.0, 3.0], [1.0, 2.0]))
         assert np.isnan(native.pearsonr_statistic(np.asarray([]), np.asarray([])))
     assert native.pearsonr_statistic([1.0, 2.0], [4.0, 3.0]) == -1.0
+    # Non-round-number n==2 pair: exact only if the compiled kernel's
+    # exact-sign shortcut actually runs (the general formula alone lands
+    # one ULP off exact here). scipy.stats.pearsonr(
+    #     [-7.038124288650347, -7.451089614357224],
+    #     [-3.8348330013973264, 7.9796297748518015],
+    # ).statistic
+    assert native.pearsonr_statistic(
+        [-7.038124288650347, -7.451089614357224],
+        [-3.8348330013973264, 7.9796297748518015],
+    ) == -1.0
     with pytest.raises(ValueError):
         native.pearsonr_statistic([1.0, 2.0], [1.0, 2.0, 3.0])
 

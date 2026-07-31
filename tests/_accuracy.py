@@ -239,7 +239,10 @@ ACCURACY_CASES: tuple[AccuracyCase, ...] = (
     AccuracyCase("pearsonr_statistic", "correlation",
                  (_A2, (2.0, 1.0, 4.0, 3.0, 8.0)), 0.9421630606623848,
                  "scipy.stats.pearsonr", _pearsonr_statistic,
-                 "finite paired nonconstant vectors"),
+                 "finite paired nonconstant vectors with per-element deviation "
+                 "from the mean in roughly [1e-162, 1e150] (see "
+                 "docs/issues/ppstats-correlation-domain-boundary.md for the "
+                 "underflow/overflow boundary outside that range)"),
 )
 
 

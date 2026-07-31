@@ -188,6 +188,17 @@ def test_pearsonr_statistic_through_c_abi(native_artifact):
 def test_pearsonr_statistic_constant_and_two_element_through_c_abi(native_artifact):
     assert math.isnan(_reduce2(native_artifact["lib"], "pearsonr_statistic", [3.0, 3.0], [1.0, 2.0]))
     assert _reduce2(native_artifact["lib"], "pearsonr_statistic", [1.0, 2.0], [4.0, 3.0]) == -1.0  # scipy.stats.pearsonr([1,2], [4,3]).statistic
+    # Non-round-number pair: [1,2]/[4,3] is exact even without the n==2
+    # shortcut, so it doesn't prove the compiled kernel's shortcut runs.
+    # scipy.stats.pearsonr(
+    #     [-7.038124288650347, -7.451089614357224],
+    #     [-3.8348330013973264, 7.9796297748518015],
+    # ).statistic
+    assert _reduce2(
+        native_artifact["lib"], "pearsonr_statistic",
+        [-7.038124288650347, -7.451089614357224],
+        [-3.8348330013973264, 7.9796297748518015],
+    ) == -1.0
 
 
 DISTRIBUTION_ABI_CASES = [
