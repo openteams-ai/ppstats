@@ -40,12 +40,62 @@ PPF_QS = (
     -0.0,
     0.0,
     math.nextafter(0.0, math.inf),
+    1.0e-300,
+    1.0e-100,
+    1.0e-20,
+    1.0e-17,
+    1.0e-16,
+    1.0e-15,
+    1.0e-12,
+    1.0e-10,
+    1.0e-5,
     0.5,
+    1.0 - 1.0e-5,
+    1.0 - 1.0e-10,
+    1.0 - 1.0e-12,
+    1.0 - 1.0e-15,
     math.nextafter(1.0, -math.inf),
     1.0,
     math.nextafter(1.0, math.inf),
     math.inf,
     math.nan,
+)
+
+# Finite values far from every role-derived boundary catch arithmetic that
+# infinity itself masks.  In particular, ``expon_*`` with a negative scale
+# used to overflow for a large finite x in interpreted mode while C libm
+# saturated in native mode.
+_FINITE_EXTREMES = (-1.0e10, 1.0e10)
+
+GENERAL_RTOL = 1.0e-12
+GENERAL_ATOL = 1.0e-14
+NORM_CDF_ATOL = 1.2e-7
+NORM_PPF_ATOL_PER_SCALE = 2.5e-7
+
+_SCALE_BLOCKER = "postpython#36: finite invalid scale cannot compile to NaN"
+_Q_BLOCKER = "postpython#36: finite out-of-range q cannot compile to NaN"
+_ENDPOINT_BLOCKER = "postpython#36: true infinity endpoint unavailable"
+_NONFINITE_PARAMETER_BLOCKER = (
+    "postpython#36: invalid non-finite parameter cannot compile to NaN"
+)
+_NDTRI_TAIL_BLOCKER = "ppspecial#11: ndtri valid-tail accuracy"
+# The probabilities where ppspecial 0.1.2's ndtri is *observed* to leave the
+# published envelope, listed literally rather than derived from a tail region.
+# Deriving it would make the tag absorb any future regression at a probability
+# that matches today, which is a new defect rather than this recorded debt; such
+# a row must fail regeneration instead.  Every other member of ``PPF_QS`` —
+# including the remaining tail values and 0.5 — stays unclassifiable.
+_NDTRI_DEBT_QS = frozenset(
+    {
+        math.nextafter(0.0, math.inf),
+        1.0e-300,
+        1.0e-100,
+        1.0e-20,
+        1.0e-17,
+        1.0e-16,
+        1.0e-15,
+        1.0e-12,
+    }
 )
 
 
@@ -118,6 +168,7 @@ def x_values(loc: float, scale: float) -> tuple[float, ...]:
         math.nan,
         -0.0,
         0.0,
+        *_FINITE_EXTREMES,
         loc,
         math.nextafter(loc, -math.inf),
         math.nextafter(loc, math.inf),
@@ -160,17 +211,78 @@ def classify(call: Callable[[], Any]) -> tuple[str, str | None]:
     return "value", float_token(value)
 
 
-def _blocker(case: ProbeInput, outcome: tuple[str, str | None]) -> str | None:
-    value, _loc, scale = case.inputs
-    if math.isnan(scale) or math.isnan(value):
+def _within_tolerance(
+    case: ProbeInput,
+    observed: tuple[str, str | None],
+    scipy: tuple[str, str | None],
+) -> bool:
+    """Whether an observed outcome is compatible with the pinned SciPy one."""
+
+    if observed[0] != scipy[0]:
+        return False
+    if observed[0] != "value":
+        return observed[1] == scipy[1]
+
+    assert observed[1] is not None and scipy[1] is not None
+    got = float_from_token(observed[1])
+    reference = float_from_token(scipy[1])
+    if got == reference:
+        return True
+    if not math.isfinite(got) or not math.isfinite(reference):
+        return False
+
+    rtol = GENERAL_RTOL
+    scale = case.inputs[2]
+    atol = NORM_CDF_ATOL if case.name == "norm_cdf" else GENERAL_ATOL
+    if case.name == "norm_ppf" and math.isfinite(scale):
+        atol = NORM_PPF_ATOL_PER_SCALE * abs(scale)
+    if case.name in {"norm_cdf", "norm_ppf"}:
+        rtol = 0.0
+    return abs(got - reference) <= atol + rtol * abs(reference)
+
+
+def _blocker(
+    case: ProbeInput,
+    scipy: tuple[str, str | None],
+    interpreted: tuple[str, str | None],
+    native: tuple[str, str | None],
+) -> str | None:
+    """Classify every beyond-tolerance SciPy difference, or reject it.
+
+    The generated artifact is intentionally SciPy-free at test time, so this
+    is the only point where a newly observed difference can enter it.  A tag
+    must explain every mismatch in either execution mode; otherwise refresh
+    fails instead of silently pinning unspecified behavior.
+    """
+
+    if _within_tolerance(case, interpreted, scipy) and _within_tolerance(
+        case, native, scipy
+    ):
         return None
-    if case.name.endswith("_ppf") and (value < 0.0 or value > 1.0):
-        return "postpython#36: finite out-of-range q cannot compile to NaN"
-    if not (scale > 0.0):
-        return "postpython#36: finite invalid scale cannot compile to NaN"
-    if outcome[0] in {"+inf", "-inf"} and case.name.endswith("_ppf"):
-        return "postpython#36: true infinity endpoint unavailable"
-    return None
+
+    value, loc, scale = case.inputs
+    if case.name.endswith("_ppf") and math.isfinite(value) and (
+        value < 0.0 or value > 1.0
+    ):
+        return _Q_BLOCKER
+    if math.isfinite(scale) and not (scale > 0.0):
+        return _SCALE_BLOCKER
+    if not math.isfinite(loc) or not math.isfinite(scale):
+        return _NONFINITE_PARAMETER_BLOCKER
+    uses_unbounded_endpoint = (
+        case.name in {
+            "norm_ppf", "logistic_ppf", "laplace_ppf", "cauchy_ppf",
+        }
+        or (case.name == "expon_ppf" and value == 1.0)
+    )
+    if uses_unbounded_endpoint and value in (0.0, 1.0):
+        return _ENDPOINT_BLOCKER
+    if case.name == "norm_ppf" and value in _NDTRI_DEBT_QS:
+        return _NDTRI_TAIL_BLOCKER
+    raise RuntimeError(
+        "unclassified beyond-tolerance SciPy difference: "
+        f"{case.case_id}; scipy={scipy}, interpreted={interpreted}, native={native}"
+    )
 
 
 def _render(rows: list[tuple[ProbeInput, tuple[str, str | None], tuple[str, str | None], tuple[str, str | None], str | None]]) -> str:
@@ -186,8 +298,8 @@ def _render(rows: list[tuple[ProbeInput, tuple[str, str | None], tuple[str, str 
             f"    ({case.name!r}, {tuple(float_token(value) for value in case.inputs)!r}, "
             f"{rendered_outcomes}, {blocker!r}),"
         )
-    lines.extend(")\n")
-    return "\n".join(lines)
+    lines.append(")")
+    return "\n".join(lines) + "\n"
 
 
 def generate(output: Path) -> int:
@@ -207,7 +319,13 @@ def generate(output: Path) -> int:
             lambda: getattr(interpreted, case.name)(*case.inputs)
         )
         observed_native = classify(lambda: getattr(native, case.name)(*case.inputs))
-        rows.append((case, scipy, observed_interpreted, observed_native, _blocker(case, scipy)))
+        rows.append((
+            case,
+            scipy,
+            observed_interpreted,
+            observed_native,
+            _blocker(case, scipy, observed_interpreted, observed_native),
+        ))
     output.write_text(_render(rows), encoding="utf-8")
     return len(rows)
 
