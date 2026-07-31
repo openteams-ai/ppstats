@@ -226,6 +226,12 @@ def _within_tolerance(
     assert observed[1] is not None and scipy[1] is not None
     got = float_from_token(observed[1])
     reference = float_from_token(scipy[1])
+    # Zero signs are compared, not numerically equated.  `-0.0 == +0.0` in
+    # Python, so an ordinary equality short-circuit here would silently accept a
+    # sign regression and leave the row unclassified -- which is how a
+    # cauchy_ppf median regression at loc=-0.0 reached the artifact untagged.
+    if got == 0.0 and reference == 0.0:
+        return math.copysign(1.0, got) == math.copysign(1.0, reference)
     if got == reference:
         return True
     if not math.isfinite(got) or not math.isfinite(reference):
@@ -261,22 +267,41 @@ def _blocker(
         return None
 
     value, loc, scale = case.inputs
-    if case.name.endswith("_ppf") and math.isfinite(value) and (
-        value < 0.0 or value > 1.0
-    ):
-        return _Q_BLOCKER
-    if math.isfinite(scale) and not (scale > 0.0):
-        return _SCALE_BLOCKER
-    if not math.isfinite(loc) or not math.isfinite(scale):
-        return _NONFINITE_PARAMETER_BLOCKER
+
+    # Each #36 tag says a NaN result cannot be compiled for an invalid input, so
+    # it may only be worn where SciPy actually produces NaN or raises.  Without
+    # this precondition the invalid-domain tags absorb any regression at an
+    # input SciPy is perfectly happy with -- `scale=+inf` satisfies SciPy's
+    # `scale > 0`, so those rows carry real reference values -- and #36 becomes
+    # the catch-all that _NDTRI_DEBT_QS was deliberately narrowed to avoid.
+    scipy_is_invalid = scipy[0] in {"nan", "raises"}
+
+    # The endpoint tag is tested before the parameter-domain tags: a
+    # ±1e308-vs-infinity difference is endpoint debt whatever loc and scale are,
+    # and ordering it after them mislabels every infinite-loc endpoint row.
     uses_unbounded_endpoint = (
         case.name in {
             "norm_ppf", "logistic_ppf", "laplace_ppf", "cauchy_ppf",
         }
         or (case.name == "expon_ppf" and value == 1.0)
     )
-    if uses_unbounded_endpoint and value in (0.0, 1.0):
+    if (
+        uses_unbounded_endpoint
+        and value in (0.0, 1.0)
+        and scipy[0] in {"-inf", "+inf"}
+    ):
         return _ENDPOINT_BLOCKER
+    if (
+        case.name.endswith("_ppf")
+        and math.isfinite(value)
+        and (value < 0.0 or value > 1.0)
+        and scipy_is_invalid
+    ):
+        return _Q_BLOCKER
+    if math.isfinite(scale) and not (scale > 0.0) and scipy_is_invalid:
+        return _SCALE_BLOCKER
+    if (not math.isfinite(loc) or not math.isfinite(scale)) and scipy_is_invalid:
+        return _NONFINITE_PARAMETER_BLOCKER
     if case.name == "norm_ppf" and value in _NDTRI_DEBT_QS:
         return _NDTRI_TAIL_BLOCKER
     raise RuntimeError(

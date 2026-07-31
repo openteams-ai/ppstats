@@ -568,6 +568,13 @@ def distribution_outcome_matches_scipy(
         return True
 
     assert outcome.value is not None and reference.value is not None
+    # Signed zero is compared by sign, matching the probe-side policy.  The
+    # generic comparator treats -0.0 and +0.0 as numerically equal, which would
+    # let a zero-sign regression pass as a match and so escape classification.
+    if outcome.value == 0.0 and reference.value == 0.0:
+        return math.copysign(1.0, outcome.value) == math.copysign(
+            1.0, reference.value
+        )
     rtol = GENERAL_RTOL
     atol = NORM_CDF_ATOL if case.name == "norm_cdf" else GENERAL_ATOL
     scale = case.inputs[2]

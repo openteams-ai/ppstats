@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -173,6 +174,15 @@ def _assert_hatchling_build_config(pyproject: str, artifact: Path) -> None:
             f"{artifact}: expected Hatchling build backend "
             "(`build-backend = \"hatchling.build\")"
         )
+    # Declaring the Hatchling backend is not enough: PEP 517 `backend-path`
+    # prepends in-tree directories to sys.path when importing the backend, so a
+    # local `hatchling/build.py` shadows the real one and executes at build time
+    # while this check still reports the backend as Hatchling.
+    if build_system.get("backend-path") is not None:
+        _fail(
+            f"{artifact}: build-system.backend-path is forbidden; it can shadow "
+            "Hatchling with an in-tree backend"
+        )
 
     tool = configuration.get("tool", {})
     hatch = tool.get("hatch", {}) if isinstance(tool, dict) else {}
@@ -198,6 +208,29 @@ def _assert_wheel_metadata(wheel_metadata: str, artifact: Path) -> None:
         )
 
 
+def _read_member(archive: zipfile.ZipFile, member: str, artifact: Path) -> str:
+    try:
+        return archive.read(member).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        _fail(f"{artifact}: {member} is not valid UTF-8: {exc}")
+
+
+def _assert_core_metadata(metadata_text: str, artifact: Path) -> None:
+    metadata = Parser(policy=compat32).parsestr(metadata_text)
+    names = metadata.get_all("Name", [])
+    if names != [PROJECT_NAME]:
+        _fail(
+            f"{artifact}: METADATA must declare exactly Name: {PROJECT_NAME}, "
+            f"found {names}"
+        )
+    versions = metadata.get_all("Version", [])
+    if len(versions) != 1 or not versions[0].strip():
+        _fail(
+            f"{artifact}: METADATA must declare exactly one non-empty Version, "
+            f"found {versions}"
+        )
+
+
 def validate_wheel(wheel: Path) -> None:
     """Assert that *wheel* is the intended universal, pure-Python wheel."""
     if not wheel.is_file():
@@ -208,6 +241,22 @@ def validate_wheel(wheel: Path) -> None:
     with zipfile.ZipFile(wheel) as archive:
         names = _assert_safe_member_names(archive.namelist(), wheel)
         _assert_unique_member_names(names, wheel)
+        # Zip stores the POSIX mode in the high half of external_attr, so a
+        # member can claim to be a symlink while carrying a path this validator
+        # otherwise expects.  The sdist path already rejects non-regular members;
+        # without the same check here a symlinked `ppstats/*.py` satisfies the
+        # exact package-payload comparison below.  Writers that never set a
+        # POSIX mode (e.g. bare `ZipFile.writestr`) leave the S_IFMT bits at
+        # zero, which is "unspecified", not "irregular" -- only members that
+        # positively claim a non-regular file type are rejected.
+        irregular = [
+            info.filename for info in archive.infolist()
+            if stat.S_IFMT(info.external_attr >> 16)
+            and not stat.S_ISREG(info.external_attr >> 16)
+            and not info.is_dir()
+        ]
+        if irregular:
+            _fail(f"{wheel}: wheel contains non-regular members: {irregular}")
         forbidden = [name for name in names if _is_native_or_generated(name)]
         if forbidden:
             _fail(f"{wheel}: wheel contains native or generated files: {forbidden}")
@@ -236,29 +285,50 @@ def validate_wheel(wheel: Path) -> None:
         if missing_metadata:
             _fail(f"{wheel}: metadata is missing {sorted(missing_metadata)}")
 
-        try:
-            wheel_metadata = archive.read(f"{dist_info}/WHEEL").decode("utf-8")
-        except UnicodeDecodeError as exc:
-            _fail(f"{wheel}: WHEEL metadata is not valid UTF-8: {exc}")
+        # Presence is not enough.  METADATA and RECORD were previously only
+        # checked to exist, so a wheel could omit its version or list a payload
+        # it does not contain -- including a native module that would then be
+        # installed by name without ever appearing in the archive.
+        _assert_core_metadata(
+            _read_member(archive, f"{dist_info}/METADATA", wheel), wheel
+        )
+        recorded = {
+            row.split(",", 1)[0]
+            for row in _read_member(
+                archive, f"{dist_info}/RECORD", wheel
+            ).splitlines()
+            if row.strip()
+        }
+        phantom = sorted(recorded - set(names))
+        if phantom:
+            _fail(f"{wheel}: RECORD lists members absent from the archive: {phantom}")
+        unrecorded = sorted(set(names) - recorded - {f"{dist_info}/RECORD"})
+        if unrecorded:
+            _fail(f"{wheel}: archive members absent from RECORD: {unrecorded}")
+
+        wheel_metadata = _read_member(archive, f"{dist_info}/WHEEL", wheel)
         _assert_wheel_metadata(wheel_metadata, wheel)
 
 
 def _expected_sdist_sources(project_root: Path) -> set[str]:
-    """Return source files that the explicit Hatch sdist include list promises."""
+    """Return every file the explicit Hatch sdist include list promises.
+
+    Deliberately not filtered by suffix.  Restricting this to ``.py``/``.md``
+    turns the payload comparison into a partial one, and anything else under the
+    included directories then becomes invisible to every check in this module --
+    a compiled object named ``kernel.so.1`` or with no suffix at all would ship
+    unchallenged, because the suffix denylist misses it and the drift comparison
+    never sees it.  An exact inventory is the only form that closes that class.
+    """
     expected: set[str] = set()
-    for directory, suffixes in (
-        ("ppstats", {".py"}),
-        ("tests", {".py"}),
-        ("scripts", {".py"}),
-        ("docs", {".md"}),
-    ):
+    for directory in ("ppstats", "tests", "scripts", "docs"):
         source_dir = project_root / directory
         if not source_dir.is_dir():
             continue
         expected.update(
             path.relative_to(project_root).as_posix()
             for path in source_dir.rglob("*")
-            if path.is_file() and path.suffix in suffixes and not _is_native_or_generated(
+            if path.is_file() and not _is_native_or_generated(
                 path.relative_to(project_root).as_posix()
             )
         )
@@ -341,8 +411,7 @@ def validate_sdist(sdist: Path, project_root: Path | None = None) -> None:
         actual = {
             name
             for name in payload
-            if name.endswith((".py", ".md"))
-            and any(name.startswith(prefix) for prefix in SDIST_SOURCE_PREFIXES)
+            if any(name.startswith(prefix) for prefix in SDIST_SOURCE_PREFIXES)
         }
         missing = expected - actual
         unexpected = actual - expected
@@ -408,7 +477,11 @@ def _sanitized_environment() -> dict[str, str]:
     return {
         key: value
         for key, value in os.environ.items()
-        if key.upper() not in excluded
+        # PIP_* is dropped wholesale: PIP_TARGET, PIP_PREFIX, PIP_INDEX_URL,
+        # PIP_FIND_LINKS and PIP_CONSTRAINT can each redirect or re-source the
+        # install this function exists to isolate, so an inherited one would
+        # quietly invalidate the fresh-environment guarantee.
+        if key.upper() not in excluded and not key.upper().startswith("PIP_")
     }
 
 
@@ -433,6 +506,14 @@ def _assert_install_report(report_path: Path, *, label: str) -> None:
         _fail(
             f"fresh {label} installation unexpectedly installed "
             "the ppstats-native distribution"
+        )
+    # The requirement asks for the numpy extra, but pip exits 0 for an extra that
+    # does not exist.  Assert numpy actually resolved, so renaming or dropping
+    # the extra fails here instead of passing green.
+    if "numpy" not in installed_names:
+        _fail(
+            f"fresh {label} installation did not install numpy; the "
+            "`ppstats[numpy]` extra no longer resolves"
         )
 
 
@@ -540,6 +621,9 @@ def build_artifacts(project_root: Path, output_dir: Path) -> tuple[Path, Path]:
         [sys.executable, "-m", "build", "--outdir", str(output_dir)],
         description="PyPA build",
         cwd=project_root,
+        # Same sanitized environment as the install steps: building under an
+        # inherited PYTHONPATH would undercut the isolation they enforce.
+        env=_sanitized_environment(),
     )
     return (
         _find_one(output_dir, "*.whl", "wheel"),

@@ -9,6 +9,7 @@ package namespace may already prefer an installed native module.
 """
 
 import importlib.util
+import math
 import shutil
 import warnings
 
@@ -284,9 +285,20 @@ def test_native_distribution_tail_and_standardized_support_regressions(native):
             assert np.all(np.isnan(got)), (name, got)
 
     assert native.expon_pdf(-1e-300, 0.0, 1e300) == 1e-300
-    assert native.expon_cdf(-1e-300, 0.0, 1e300) == 0.0
+    # Sign-checked, not just `== 0.0`: the interpreted test requires +0.0 here,
+    # so accepting either zero sign natively would hide a cross-mode divergence.
+    native_cdf = float(native.expon_cdf(-1e-300, 0.0, 1e300))
+    assert native_cdf == 0.0 and math.copysign(1.0, native_cdf) == 1.0
     assert native.expon_pdf(1e10, 0.0, -1.0) == 0.0
     assert native.expon_cdf(1e10, 0.0, -1.0) == 0.0
+
+    # The valid-boundary signed-zero contract, pinned in compiled mode too.
+    for name, q in (
+        ("expon_ppf", 0.0), ("uniform_ppf", 0.0),
+        ("laplace_ppf", 0.5), ("cauchy_ppf", 0.5),
+    ):
+        got = float(getattr(native, name)(q, -0.0, 2.0))
+        assert got == 0.0 and math.copysign(1.0, got) == 1.0, (name, got)
 
     np.testing.assert_allclose(
         native.cauchy_cdf(np.array([-1e10, -1e100, -1e300]), 0.0, 1.0),

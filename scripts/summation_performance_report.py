@@ -118,12 +118,14 @@ def _validate_timed_outputs(
 ) -> None:
     """Reject broken or no-op kernels before collecting timing samples."""
     for name, fn in functions.items():
-        got_array = np.asarray(fn(), dtype=float)
-        if got_array.shape != ():
+        raw = fn()
+        # A 0-d ndarray satisfies `shape == ()` but is not the scalar the timed
+        # contract describes, so require an actual scalar rather than coercing.
+        if not isinstance(raw, (float, int, np.floating, np.integer)):
             raise NativeUnavailable(
-                f"{name} returned shape {got_array.shape}, expected scalar"
+                f"{name} returned {type(raw).__name__}, expected a scalar"
             )
-        got = float(got_array)
+        got = float(raw)
         if not math.isfinite(got) or not math.isclose(
             got, reference, rel_tol=1e-10, abs_tol=1e-15
         ):

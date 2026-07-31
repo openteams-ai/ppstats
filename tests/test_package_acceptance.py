@@ -39,15 +39,20 @@ def _wheel(
     extra: dict[str, bytes] | None = None,
     duplicate_names: tuple[str, ...] = (),
 ) -> Path:
+    record_name = "ppstats-0.1.0.dist-info/RECORD"
     entries = {
         **PACKAGE_FILES,
-        "ppstats-0.1.0.dist-info/METADATA": b"Name: ppstats\n",
+        "ppstats-0.1.0.dist-info/METADATA": (
+            b"Metadata-Version: 2.1\nName: ppstats\nVersion: 0.1.0\n"
+        ),
         "ppstats-0.1.0.dist-info/WHEEL": wheel_metadata or (
             f"Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: {tag}\n".encode()
         ),
-        "ppstats-0.1.0.dist-info/RECORD": b"",
     }
     entries.update(extra or {})
+    entries[record_name] = "".join(
+        f"{name},,\n" for name in (*entries, record_name)
+    ).encode()
     with zipfile.ZipFile(path, "w") as archive:
         for name, content in entries.items():
             archive.writestr(name, content)
@@ -398,7 +403,14 @@ def test_smoke_install_uses_isolated_import_and_numpy_extra(
         if "--report" in command:
             report_path = Path(command[command.index("--report") + 1])
             report_path.write_text(
-                json.dumps({"install": [{"metadata": {"name": "ppstats"}}]}),
+                json.dumps(
+                    {
+                        "install": [
+                            {"metadata": {"name": "ppstats"}},
+                            {"metadata": {"name": "numpy"}},
+                        ]
+                    }
+                ),
                 encoding="utf-8",
             )
         return "console text mentioning ppstats_native is not authoritative"

@@ -188,6 +188,38 @@ class TestCauchy:
     def test_ppf_uses_the_reciprocal_left_tail_identity(self, q, expected):
         assert_close(cauchy_ppf(q, 0.0, 1.0), expected, rtol=1e-15, atol=0.0)
 
+    @pytest.mark.parametrize(
+        "q, expected",
+        [
+            # Hardcoded scipy.stats.cauchy.ppf values one ULP either side of the
+            # median, and at it.  The reciprocal branches reproduce SciPy's own
+            # error in forming an argument near pi/2 here rather than the
+            # true value (true is about -1.7439e-16 / +3.4879e-16), so these
+            # pin the compatibility contract, not absolute accuracy.
+            (math.nextafter(0.5, 0.0), -2.83276944882399e-16),
+            (0.5, 0.0),
+            (math.nextafter(0.5, 1.0), 5.053215498074303e-16),
+        ],
+    )
+    def test_ppf_matches_scipy_immediately_around_the_median(self, q, expected):
+        assert cauchy_ppf(q, 0.0, 1.0) == expected
+
+    def test_ppf_median_carries_scale_so_negative_zero_loc_yields_positive_zero(self):
+        # A bare `return loc` here regressed the sign against scipy, and the
+        # generic comparator could not see it because -0.0 == +0.0.
+        got = cauchy_ppf(0.5, -0.0, 2.0)
+        assert got == 0.0 and math.copysign(1.0, got) == 1.0
+        assert math.isnan(cauchy_ppf(0.5, -0.0, math.inf))
+
+    @pytest.mark.parametrize(
+        "ppf, q",
+        [(expon_ppf, 0.0), (uniform_ppf, 0.0), (laplace_ppf, 0.5), (cauchy_ppf, 0.5)],
+        ids=lambda v: getattr(v, "__name__", v),
+    )
+    def test_valid_boundary_results_keep_scipys_positive_zero(self, ppf, q):
+        got = ppf(q, -0.0, 2.0)
+        assert got == 0.0 and math.copysign(1.0, got) == 1.0
+
     def test_cdf_and_ppf_keep_the_right_tail_symmetric(self):
         assert_close(
             cauchy_cdf(1e10, 0.0, 1.0), 0.999999999968169,
@@ -352,7 +384,10 @@ def test_norm_ppf_valid_tail_accuracy_has_its_own_registry_classification():
     # probability while matching SciPy today would also be absorbed.  The count
     # catches a row appearing; naming those three catches a one-for-one
     # migration that would keep the count and the probability set intact.
-    assert len(tail_cases) == 45
+    # 50 rows over the same eight probabilities: 45 valid-tail accuracy rows
+    # plus 5 where ndtri's tiny-probability sentinel meets an infinite loc and
+    # yields NaN against SciPy's +inf.  Both are ppspecial#11.
+    assert len(tail_cases) == 50
     residual = {
         (1.0e-16, 0.5, 1.0e-300),
         (1.0e-15, 0.5, 1.0e-300),
