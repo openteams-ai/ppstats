@@ -177,7 +177,7 @@ def test_registry_is_unique_complete_and_in_public_order():
     ppstats = importlib.import_module("ppstats")
     names = [case.name for case in ACCURACY_CASES]
 
-    assert len(ACCURACY_CASES) == 27
+    assert len(ACCURACY_CASES) == 28
     assert len(names) == len(set(names))
     assert names == ppstats.__all__
     assert next(case for case in ACCURACY_CASES if case.name == "norm_ppf").inputs == (
@@ -275,7 +275,12 @@ def test_endpoint_blocker_cannot_hide_a_bounded_ppf_regression(name, q):
 def test_every_hardcoded_case_passes_interpreted_modules():
     descriptive = importlib.import_module("ppstats._descriptive")
     distributions = importlib.import_module("ppstats._distributions")
-    modules = {"descriptive": descriptive, "distributions": distributions}
+    correlation = importlib.import_module("ppstats._correlation")
+    modules = {
+        "descriptive": descriptive,
+        "distributions": distributions,
+        "correlation": correlation,
+    }
 
     results = [run_case(case, modules) for case in ACCURACY_CASES]
 
@@ -319,7 +324,7 @@ def test_accuracy_module_initialization_does_not_import_scipy(monkeypatch):
     assert spec.loader is not None
     spec.loader.exec_module(module)
 
-    assert len(module.ACCURACY_CASES) == 27
+    assert len(module.ACCURACY_CASES) == 28
     assert attempted == []
 
 

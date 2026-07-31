@@ -8,12 +8,13 @@ divergence in valid POST source; the underlying enabler is upstream
 
 ## Summary
 
-For an **empty input vector** `[]`, the scalar descriptive reductions disagree
-across execution modes:
+For an **empty input vector** `[]`, the scalar descriptive reductions and
+correlation statistic disagree across execution modes:
 
 | kernel(s)                                                   | interpreted            | compiled / native | scipy / numpy |
 | ----------------------------------------------------------- | ---------------------- | ----------------- | ------------- |
 | `mean`, `variance`, `gmean`, `hmean`, `skew`, `kurtosis`, `moment(a, 2)`, `sem(a, 1)` | **raises `ZeroDivisionError`** | `NaN`             | `NaN`         |
+| `pearsonr_statistic([], [])`                                 | **raises `ZeroDivisionError`** | `NaN`             | `ValueError`  |
 | `zscore(a, 0)`                                              | *(was `ZeroDivisionError`)* → **empty array** | empty array       | empty array   |
 | `moment(a, 0)`                                              | `1.0`                  | `1.0`             | `1.0`         |
 | `moment(a, 1)`                                              | `0.0`                  | `0.0`             | `0.0`         |
@@ -28,8 +29,8 @@ any division, so they never divide by `len(a)` and never diverge.
 
 ## Root cause
 
-The scalar reductions divide by `len(a)` (directly, via `_mean`, or via
-`_sumsq`). For an empty vector `len(a) == 0`:
+The scalar reductions and correlation statistic divide by `len(a)` (directly,
+via `_mean`, or via `_sumsq`). For an empty vector `len(a) == 0`:
 
 - In **interpreted** mode the POST source runs as ordinary Python, where scalar
   `0.0 / 0` and `x / 0` raise `ZeroDivisionError`.

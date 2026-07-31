@@ -92,6 +92,22 @@ def _reduce(lib, export_name: str, values, *scalars):
     return out_keep[0][0]
 
 
+def _reduce2(lib, export_name: str, x_values, y_values):
+    """Call a ``(n),(n)->()`` reduction through its stable pp_* C symbol."""
+    fn = getattr(lib, f"pp_{export_name}")
+    fn.restype = None
+    x_view, x_keep = pp_array_1d(x_values)
+    y_view, y_keep = pp_array_1d(y_values)
+    out_view, out_keep = pp_array_1d([0.0])
+    fn(
+        ctypes.byref(x_view),
+        ctypes.byref(y_view),
+        ctypes.byref(out_view),
+        ctypes.c_int64(len(x_values)),
+    )
+    return out_keep[0][0]
+
+
 def _scalar3(lib, export_name: str, value, loc, scale):
     """Call a three-input scalar ufunc through its stable pp_* C symbol."""
     fn = getattr(lib, f"pp_{export_name}")
@@ -161,6 +177,30 @@ def test_constant_input_yields_nan_through_c_abi(native_artifact):
     assert math.isnan(got)
 
 
+def test_pearsonr_statistic_through_c_abi(native_artifact):
+    got = _reduce2(
+        native_artifact["lib"], "pearsonr_statistic",
+        [1.0, 2.0, 3.0, 4.0, 10.0], [2.0, 1.0, 4.0, 3.0, 8.0],
+    )
+    assert got == pytest.approx(0.9421630606623848, rel=1e-12)  # scipy.stats.pearsonr([1,2,3,4,10], [2,1,4,3,8]).statistic
+
+
+def test_pearsonr_statistic_constant_and_two_element_through_c_abi(native_artifact):
+    assert math.isnan(_reduce2(native_artifact["lib"], "pearsonr_statistic", [3.0, 3.0], [1.0, 2.0]))
+    assert _reduce2(native_artifact["lib"], "pearsonr_statistic", [1.0, 2.0], [4.0, 3.0]) == -1.0  # scipy.stats.pearsonr([1,2], [4,3]).statistic
+    # Non-round-number pair: [1,2]/[4,3] is exact even without the n==2
+    # shortcut, so it doesn't prove the compiled kernel's shortcut runs.
+    # scipy.stats.pearsonr(
+    #     [-7.038124288650347, -7.451089614357224],
+    #     [-3.8348330013973264, 7.9796297748518015],
+    # ).statistic
+    assert _reduce2(
+        native_artifact["lib"], "pearsonr_statistic",
+        [-7.038124288650347, -7.451089614357224],
+        [-3.8348330013973264, 7.9796297748518015],
+    ) == -1.0
+
+
 DISTRIBUTION_ABI_CASES = [
     # scipy.stats.norm.pdf/cdf(1.5, loc=.5, scale=2); ppf(.8, loc=.5, scale=2)
     ("norm_pdf", 1.5, 0.17603266338214976, 1e-13),
@@ -215,6 +255,10 @@ def test_header_declares_reduction_exports(native_artifact):
     )
     assert (
         "void pp_zscore(__pp_array* a, int64_t ddof, __pp_array* out, int64_t pp_dim_n);"
+        in header
+    )
+    assert (
+        "void pp_pearsonr_statistic(__pp_array* x, __pp_array* y, __pp_array* out, int64_t pp_dim_n);"
         in header
     )
 

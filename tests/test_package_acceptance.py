@@ -28,6 +28,7 @@ PACKAGE_FILES = {
     "ppstats/__init__.py": b"",
     "ppstats/_descriptive.py": b"",
     "ppstats/_distributions.py": b"",
+    "ppstats/_correlation.py": b"",
 }
 
 

@@ -13,11 +13,12 @@ Descriptive (_descriptive) : mean, variance, gmean, hmean, moment,
                               skew, kurtosis, sem, zscore
 Distributions (_distributions): norm, logistic, expon, uniform, laplace,
                                  cauchy pdf/cdf/ppf
+Correlation (_correlation) : pearsonr_statistic
 
 Roadmap (not yet implemented)
 -----------------------------
 Blocked on compiler features : rvs (RNG model), fit (callable params),
-                                describe (structs)
+                                describe, pearsonr result objects (structs)
 """
 
 from importlib import import_module as _import_module
@@ -54,6 +55,7 @@ from ppstats._distributions import (
     cauchy_cdf,
     cauchy_ppf,
 )
+from ppstats._correlation import pearsonr_statistic
 
 __all__ = [
     # descriptive
@@ -66,6 +68,7 @@ __all__ = [
     "uniform_pdf", "uniform_cdf", "uniform_ppf",
     "laplace_pdf", "laplace_cdf", "laplace_ppf",
     "cauchy_pdf", "cauchy_cdf", "cauchy_ppf",
+    "pearsonr_statistic",
 ]
 
 __native_available__ = False

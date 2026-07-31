@@ -28,6 +28,7 @@ from _accuracy import (
 from _summation_cases import SUMMATION_CASES, sumsq_growth
 import ppstats._descriptive as interp
 import ppstats._distributions as dist_interp
+import ppstats._correlation as correlation_interp
 
 cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 
@@ -203,6 +204,33 @@ def test_empty_zscore_returns_empty_array(native):
     empty = np.asarray([], dtype=float)
     out = native.zscore(empty, 0)
     assert out.shape == (0,)
+
+
+def test_pearsonr_statistic_compiled_matches_interpreted_and_broadcasts(native):
+    x = np.array([[1.0, 2.0, 3.0], [1.0, 3.0, 2.0]])
+    y = np.array([2.0, 4.0, 6.0])
+    expected = correlation_interp.pearsonr_statistic(x, y)
+    np.testing.assert_allclose(native.pearsonr_statistic(x, y), expected, rtol=1e-13)
+
+
+def test_pearsonr_statistic_compiled_edge_cases(native):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        assert np.isnan(native.pearsonr_statistic([3.0, 3.0], [1.0, 2.0]))
+        assert np.isnan(native.pearsonr_statistic(np.asarray([]), np.asarray([])))
+    assert native.pearsonr_statistic([1.0, 2.0], [4.0, 3.0]) == -1.0
+    # Non-round-number n==2 pair: exact only if the compiled kernel's
+    # exact-sign shortcut actually runs (the general formula alone lands
+    # one ULP off exact here). scipy.stats.pearsonr(
+    #     [-7.038124288650347, -7.451089614357224],
+    #     [-3.8348330013973264, 7.9796297748518015],
+    # ).statistic
+    assert native.pearsonr_statistic(
+        [-7.038124288650347, -7.451089614357224],
+        [-3.8348330013973264, 7.9796297748518015],
+    ) == -1.0
+    with pytest.raises(ValueError):
+        native.pearsonr_statistic([1.0, 2.0], [1.0, 2.0, 3.0])
 
 
 def test_inf_nan_cross_mode_agreement(native):

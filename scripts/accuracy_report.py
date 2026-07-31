@@ -29,6 +29,7 @@ def _interpreted_modules() -> dict[str, Any]:
     return {
         "descriptive": importlib.import_module("ppstats._descriptive"),
         "distributions": importlib.import_module("ppstats._distributions"),
+        "correlation": importlib.import_module("ppstats._correlation"),
     }
 
 

@@ -15,7 +15,7 @@ import ppspecial
 PACKAGE_DIR = Path(__file__).resolve().parent.parent / "ppstats"
 PACKAGE_ENTRY = PACKAGE_DIR / "__init__.py"
 
-EXPECTED_NATIVE = ["_descriptive", "_distributions"]
+EXPECTED_NATIVE = ["_descriptive", "_distributions", "_correlation"]
 PPSPECIAL_ROOT = Path(ppspecial.__file__).resolve().parent.parent
 
 

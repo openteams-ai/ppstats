@@ -47,12 +47,14 @@ PUBLIC_EXPORTS = (
     "uniform_pdf", "uniform_cdf", "uniform_ppf",
     "laplace_pdf", "laplace_cdf", "laplace_ppf",
     "cauchy_pdf", "cauchy_cdf", "cauchy_ppf",
+    "pearsonr_statistic",
 )
 PACKAGE_FILES = frozenset(
     {
         "ppstats/__init__.py",
         "ppstats/_descriptive.py",
         "ppstats/_distributions.py",
+        "ppstats/_correlation.py",
     }
 )
 REQUIRED_DIST_INFO_FILES = frozenset({"METADATA", "WHEEL", "RECORD"})
@@ -530,7 +532,7 @@ assert importlib.util.find_spec('ppstats_native') is None
 assert ppstats.__native_available__ is False
 expected = {PUBLIC_EXPORTS!r}
 assert tuple(ppstats.__all__) == expected
-assert len(expected) == 27
+assert len(expected) == 28
 for name in expected:
     assert callable(getattr(ppstats, name)), name
 
@@ -547,7 +549,11 @@ reduction_arguments = {{
 }}
 for name, arguments in reduction_arguments.items():
     assert getattr(ppstats, name)(*arguments) is not None, name
-for name in expected[9:]:
+distribution_names = tuple(
+    name for name in expected if name.endswith(("_pdf", "_cdf", "_ppf"))
+)
+assert len(distribution_names) == 18
+for name in distribution_names:
     first_argument = 0.5 if name.endswith('_ppf') else 0.0
     assert getattr(ppstats, name)(first_argument, 0.0, 1.0) is not None, name
 
@@ -556,6 +562,8 @@ assert math.isclose(float(ppstats.variance([1.0, 2.0, 3.0])), 2.0 / 3.0)
 assert math.isclose(float(ppstats.norm_pdf(0.0, 0.0, 1.0)), 0.3989422804014327)
 assert math.isclose(float(ppstats.norm_cdf(0.0, 0.0, 1.0)), 0.5)
 assert math.isclose(float(ppstats.norm_ppf(0.5, 0.0, 1.0)), 0.0, abs_tol=3e-7)
+# scipy.stats.pearsonr([1,2,3], [2,4,6]).statistic
+assert math.isclose(float(ppstats.pearsonr_statistic([1.0, 2.0, 3.0], [2.0, 4.0, 6.0])), 1.0)
 """
 
 

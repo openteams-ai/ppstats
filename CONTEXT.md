@@ -201,8 +201,9 @@ PR #1 = ppspecial-style harness + descriptive-reduction gufuncs:
 ## Benchmark findings (2026-07-16, ../ppstats-bench)
 
 Standalone scipy-comparison harness (pixi env with scipy 1.18; separate
-project because scipy stays out of this repo's deps). All 27 kernels match
-scipy in both modes under an `atol + rtol*|ref|` comparison.
+project because scipy stays out of this repo's deps). At the 2026-07-16
+benchmark checkpoint, all 27 kernels then public matched scipy in both modes
+under an `atol + rtol*|ref|` comparison.
 
 - **Accuracy docs corrected: the central ndtr/ndtri-inherited error is
   absolute, not relative** (<1.2e-7 CDF; ~2.5e-7·scale central PPF cases vs
@@ -252,7 +253,7 @@ scipy in both modes under an `atol + rtol*|ref|` comparison.
   - Both lanes: the full 12,168-row edge matrix passes in each mode;
     `build_native.py` compiles
     `_descriptive`, `_distributions`, package, header, manifest;
-    `build_ext.py` registers 27 ufuncs; `accuracy_report.py` passes in
+    `build_ext.py` registered the then-current 27 ufuncs; `accuracy_report.py` passed in
     interpreted and native modes.
   - Live SciPy cross-check: all 12,168 hardcoded SciPy expectations in
     `DISTRIBUTION_EDGE_CASES` re-evaluate against SciPy 1.18.0 with strict
