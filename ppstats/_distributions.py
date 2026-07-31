@@ -13,12 +13,15 @@ Normal CDF/PPF delegate to ``ppspecial.ndtr`` / ``ppspecial.ndtri`` and
 logistic CDF/PPF to ``ppspecial.expit`` / ``ppspecial.logit``.  This is
 ppstats' first cross-package POST dependency.  The normal CDF inherits
 ppspecial's erfc approximation (<1.2e-7 absolute error); normal CDF/PPF are
-tested to 2e-7 relative on the reference cases.  That inherited bound is
-absolute — for ``norm_ppf`` roughly 2.5e-7 times ``scale`` — so near the
-PPF's zero crossing (``q = ndtr(-loc/scale)``) relative error is unbounded;
-accuracy checks must compare ``atol + rtol*|ref|``, never pure rtol.  All
-PDFs and the remaining CDF/PPF formulas use direct libm identities and match
-scipy 1.18.0 references to 1e-12 relative on the test grid.
+tested against absolute envelopes on the reference cases.  Central
+``norm_ppf`` cases use roughly 2.5e-7 times ``scale`` — including its zero
+crossing, where relative error is unbounded — but ppspecial 0.1.2 has a
+separate valid-tail accuracy defect tracked as ppspecial#11 and returns a
+sentinel for sufficiently tiny probabilities.  The exhaustive registry tags
+those sampled violations instead of treating the central envelope as a
+domain-wide guarantee.  All PDFs and the remaining CDF/PPF formulas use direct
+libm identities and match scipy 1.18.0 references to 1e-12 relative on the
+test grid.
 
 Domain conventions
 ------------------
@@ -26,14 +29,16 @@ Domain conventions
 NaN inputs propagate, including through PPF endpoint branches. Invalid finite
 scales and finite out-of-range probabilities remain pinned compatibility debt:
 postpython#36 prevents compiling a source-level NaN result for those finite
-inputs. Until it is resolved, unbounded PPF endpoints use finite sentinels of
-magnitude ``1e308``, matching ppspecial's current convention. Uniform
-endpoints remain finite by definition.
+inputs. Infinite PPF probabilities are distinguishable without a NaN literal
+and return ``q - q`` before the finite endpoint policy. Until #36 is resolved,
+unbounded valid PPF endpoints use finite sentinels of magnitude ``1e308``,
+matching ppspecial's current convention. Uniform endpoints remain finite by
+definition.
 """
 
 from postyp import f64
 from postpyc import vectorize
-from postpyc.math import PI, atan, exp, expm1, fabs, isnan, log, log1p, tan
+from postpyc.math import PI, atan, exp, expm1, fabs, isinf, isnan, log, log1p, tan
 
 # Import from ppspecial._stats rather than the package root: ppspecial's
 # __init__ swaps in native ufuncs when ppspecial_native is installed, while
@@ -97,6 +102,11 @@ def norm_ppf(q: f64, loc: f64, scale: f64) -> f64:
         return loc
     if isnan(scale):
         return scale
+    # Unlike finite invalid probabilities, infinity can manufacture NaN
+    # without a NaN literal.  Keep that fixable special case separate from
+    # the #36-pinned finite q endpoint policy below.
+    if isinf(q):
+        return q - q
     if q <= 0.0 or q >= 1.0:
         return _unbounded_endpoint(q)
     return loc + scale * ndtri(q)
@@ -136,6 +146,8 @@ def logistic_ppf(q: f64, loc: f64, scale: f64) -> f64:
         return loc
     if isnan(scale):
         return scale
+    if isinf(q):
+        return q - q
     if q <= 0.0 or q >= 1.0:
         return _unbounded_endpoint(q)
     return loc + scale * logit(q)
@@ -150,9 +162,14 @@ def expon_pdf(x: f64, loc: f64, scale: f64) -> f64:
         return loc
     if isnan(scale):
         return scale
-    if x < loc:
+    # Support belongs to the standardized coordinate.  For example,
+    # (-1e-300 - 0) / 1e300 rounds to -0.0, which scipy treats as in support.
+    z: f64 = (x - loc) / scale
+    if isnan(z):
+        return z
+    if z < 0.0:
         return 0.0
-    return exp(-(x - loc) / scale) / scale
+    return exp(-z) / scale
 
 
 @vectorize
@@ -164,9 +181,12 @@ def expon_cdf(x: f64, loc: f64, scale: f64) -> f64:
         return loc
     if isnan(scale):
         return scale
-    if x < loc:
+    z: f64 = (x - loc) / scale
+    if isnan(z):
+        return z
+    if z <= 0.0:
         return 0.0
-    return -expm1(-(x - loc) / scale)
+    return -expm1(-z)
 
 
 @vectorize
@@ -178,6 +198,8 @@ def expon_ppf(q: f64, loc: f64, scale: f64) -> f64:
         return loc
     if isnan(scale):
         return scale
+    if isinf(q):
+        return q - q
     if q <= 0.0:
         return loc
     if q >= 1.0:
@@ -230,6 +252,8 @@ def uniform_ppf(q: f64, loc: f64, scale: f64) -> f64:
         return loc
     if isnan(scale):
         return scale
+    if isinf(q):
+        return q - q
     if q <= 0.0:
         return loc
     if q >= 1.0:
@@ -273,6 +297,8 @@ def laplace_ppf(q: f64, loc: f64, scale: f64) -> f64:
         return loc
     if isnan(scale):
         return scale
+    if isinf(q):
+        return q - q
     if q <= 0.0 or q >= 1.0:
         return _unbounded_endpoint(q)
     if q < 0.5:
@@ -302,7 +328,16 @@ def cauchy_cdf(x: f64, loc: f64, scale: f64) -> f64:
         return loc
     if isnan(scale):
         return scale
-    return 0.5 + atan((x - loc) / scale) / PI
+    z: f64 = (x - loc) / scale
+    if z < -1.0:
+        # 0.5 + atan(z) / pi cancels in the left tail.  The reciprocal
+        # identity has the same mathematical value without that subtraction.
+        return atan(-1.0 / z) / PI
+    if z > 1.0:
+        # Keep the opposite branch symmetric and avoid forming atan(z) close
+        # to pi/2 before the final CDF subtraction.
+        return 1.0 - atan(1.0 / z) / PI
+    return 0.5 + atan(z) / PI
 
 
 @vectorize
@@ -314,6 +349,14 @@ def cauchy_ppf(q: f64, loc: f64, scale: f64) -> f64:
         return loc
     if isnan(scale):
         return scale
+    if isinf(q):
+        return q - q
     if q <= 0.0 or q >= 1.0:
         return _unbounded_endpoint(q)
-    return loc + scale * tan(PI * (q - 0.5))
+    if q < 0.5:
+        # q - 0.5 rounds away tiny q values; the reciprocal-tail identity
+        # retains all of their information and lowers to ordinary POST libm.
+        return loc + scale * (-1.0 / tan(PI * q))
+    if q > 0.5:
+        return loc + scale * (1.0 / tan(PI * (1.0 - q)))
+    return loc

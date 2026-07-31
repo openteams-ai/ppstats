@@ -10,8 +10,14 @@ behavior is covered by test_native_ext.py and test_native_abi.py.
 import math
 import pytest
 
-from _accuracy import DISTRIBUTION_EDGE_CASES, compare, run_distribution_edge_case
+from _accuracy import (
+    DISTRIBUTION_EDGE_CASES,
+    compare,
+    distribution_scipy_mismatching_modes,
+    run_distribution_edge_case,
+)
 import ppstats._distributions as distributions
+from scripts.distribution_edge_probe import _NDTRI_DEBT_QS
 from ppstats._distributions import (
     cauchy_cdf,
     cauchy_pdf,
@@ -95,6 +101,22 @@ class TestExpon:
         q = expon_cdf(2.5, 0.5, 2.0)
         assert_close(expon_ppf(q, 0.5, 2.0), 2.5)
 
+    def test_standardized_support_keeps_an_underflowed_negative_z_in_support(self):
+        # The negative deviation rounds to -0.0 after standardization.  The
+        # support test must use that z-score rather than raw x, otherwise the
+        # valid density is incorrectly replaced with 0.0.
+        assert expon_pdf(-1e-300, 0.0, 1e300) == 1e-300
+        cdf = expon_cdf(-1e-300, 0.0, 1e300)
+        assert cdf == 0.0
+        assert math.copysign(1.0, cdf) == 1.0
+
+    def test_invalid_negative_scale_never_evaluates_the_overflowing_branch(self):
+        # This remains #36 invalid-scale debt, but standardizing before the
+        # support guard means both execution modes now take the same support
+        # path instead of interpreted Python raising from exp(+1e10).
+        assert expon_pdf(1e10, 0.0, -1.0) == 0.0
+        assert expon_cdf(1e10, 0.0, -1.0) == 0.0
+
 
 class TestUniform:
     def test_pdf_cdf_ppf_with_location_and_scale(self):
@@ -143,6 +165,39 @@ class TestCauchy:
         assert_close(cauchy_pdf(-1.0, 0.5, 2.0), cauchy_pdf(2.0, 0.5, 2.0))
         q = cauchy_cdf(-1.25, 0.25, 1.5)
         assert_close(cauchy_ppf(q, 0.25, 1.5), -1.25)
+
+    @pytest.mark.parametrize(
+        "x, expected",
+        [
+            (-1e10, 3.183098861837907e-11),
+            (-1e100, 3.183098861837907e-101),
+            (-1e300, 3.183098861837907e-301),
+        ],
+    )
+    def test_cdf_uses_the_reciprocal_left_tail_identity(self, x, expected):
+        assert_close(cauchy_cdf(x, 0.0, 1.0), expected, rtol=1e-15, atol=0.0)
+
+    @pytest.mark.parametrize(
+        "q, expected",
+        [
+            (1e-16, -3183098861837907.0),
+            (1e-17, -3.1830988618379064e16),
+            (1e-300, -3.183098861837907e299),
+        ],
+    )
+    def test_ppf_uses_the_reciprocal_left_tail_identity(self, q, expected):
+        assert_close(cauchy_ppf(q, 0.0, 1.0), expected, rtol=1e-15, atol=0.0)
+
+    def test_cdf_and_ppf_keep_the_right_tail_symmetric(self):
+        assert_close(
+            cauchy_cdf(1e10, 0.0, 1.0), 0.999999999968169,
+            rtol=1e-15, atol=0.0,
+        )
+        q = math.nextafter(1.0, 0.0)
+        assert_close(
+            cauchy_ppf(q, 0.0, 1.0), 2867080569611329.5,
+            rtol=1e-15, atol=0.0,
+        )
 
 
 class TestPpfEndpoints:
@@ -214,6 +269,15 @@ class TestPpfOutOfRangeQ:
         assert ppf(-0.5, 0.5, 2.0) == ppf(0.0, 0.5, 2.0)
         assert ppf(1.5, 0.5, 2.0) == ppf(1.0, 0.5, 2.0)
 
+    @pytest.mark.parametrize(
+        "ppf",
+        [norm_ppf, logistic_ppf, expon_ppf, uniform_ppf, laplace_ppf, cauchy_ppf],
+        ids=lambda fn: fn.__name__,
+    )
+    @pytest.mark.parametrize("q", [-math.inf, math.inf])
+    def test_infinite_q_is_nan_without_changing_finite_invalid_q_policy(self, ppf, q):
+        assert math.isnan(ppf(q, 0.5, 2.0))
+
 
 @pytest.mark.parametrize(
     "case", DISTRIBUTION_EDGE_CASES, ids=lambda case: case.case_id
@@ -242,3 +306,60 @@ def test_ppf_nan_parameters_take_precedence_over_sentinel_branches():
     for case in endpoint_cases:
         diagnostic = run_distribution_edge_case(case, distributions, mode="interpreted")
         assert diagnostic is None, diagnostic
+
+
+def test_every_beyond_tolerance_scipy_difference_has_a_classification():
+    """The checked-in SciPy column cannot silently become documentation only."""
+
+    unclassified = []
+    stale = []
+    for case in DISTRIBUTION_EDGE_CASES:
+        mismatching_modes = distribution_scipy_mismatching_modes(case)
+        if mismatching_modes and case.blocker is None:
+            unclassified.append((case.case_id, mismatching_modes))
+        if not mismatching_modes and case.blocker is not None:
+            stale.append((case.case_id, case.blocker))
+    assert not unclassified, f"unclassified SciPy differences: {unclassified}"
+    assert not stale, f"stale SciPy classifications: {stale}"
+
+
+def test_infinite_ppf_rows_are_not_mislabeled_as_finite_q_debt():
+    infinite_q_cases = [
+        case for case in DISTRIBUTION_EDGE_CASES
+        if case.name.endswith("_ppf") and math.isinf(case.inputs[0])
+    ]
+    assert infinite_q_cases
+    assert all(case.blocker is None for case in infinite_q_cases)
+
+
+def test_norm_ppf_valid_tail_accuracy_has_its_own_registry_classification():
+    # Compared against literal probabilities rather than against
+    # `_NDTRI_DEBT_QS`: checking the registry against the same allowlist that
+    # produced it would pass for any allowlist, however wide.
+    expected_qs = {
+        math.nextafter(0.0, math.inf),
+        1.0e-300, 1.0e-100, 1.0e-20, 1.0e-17, 1.0e-16, 1.0e-15, 1.0e-12,
+    }
+    tail_cases = [
+        case for case in DISTRIBUTION_EDGE_CASES
+        if case.blocker == "ppspecial#11: ndtri valid-tail accuracy"
+    ]
+    assert tail_cases
+    assert all(case.name == "norm_ppf" for case in tail_cases)
+    assert {case.inputs[0] for case in tail_cases} == expected_qs
+    assert expected_qs == set(_NDTRI_DEBT_QS)
+    # `_blocker` keys the tag on q alone, so three rows that share an observed
+    # probability while matching SciPy today would also be absorbed.  The count
+    # catches a row appearing; naming those three catches a one-for-one
+    # migration that would keep the count and the probability set intact.
+    assert len(tail_cases) == 45
+    residual = {
+        (1.0e-16, 0.5, 1.0e-300),
+        (1.0e-15, 0.5, 1.0e-300),
+        (1.0e-12, 0.5, 1.0e-300),
+    }
+    matching_untagged = {
+        case.inputs for case in DISTRIBUTION_EDGE_CASES
+        if case.name == "norm_ppf" and case.blocker is None
+    }
+    assert residual <= matching_untagged
