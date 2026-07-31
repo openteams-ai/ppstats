@@ -89,6 +89,7 @@ test-all = { cmd = "python -c \"pass\"", depends-on = ["test", "test-long"], des
 mutation-check = { cmd = "python scripts/mutation_check.py --surface default", description = "Inject plausible summation regressions and assert the routine suite catches each one." }
 mutation-check-native = { cmd = "python scripts/mutation_check.py --surface native_pytest", description = "Same mutations against the compiled path only, which cross-mode agreement cannot cover." }
 build-dist = { cmd = "python -m build", description = "Build the source-only Python wheel and sdist." }
+package-acceptance = { cmd = "python scripts/package_acceptance.py", description = "Build and validate pure-Python wheel/sdist, then smoke-install each in a fresh environment." }
 build-native = { cmd = "python scripts/build_native.py", description = "Compile each kernel module to a native shared library and report status." }
 build-prefix = { cmd = "python scripts/build_prefix.py", description = "Build the libppstats package-manager layout under dist/prefix." }
 build-ext = { cmd = "python scripts/build_ext.py", description = "Build ppstats_native, an importable NumPy-ufunc extension module." }
