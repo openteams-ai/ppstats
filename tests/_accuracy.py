@@ -130,6 +130,10 @@ def _stats_distribution(family: str, method: str) -> LiveAdapter:
     return evaluate
 
 
+def _pearsonr_statistic(np: Any, stats: Any, inputs: tuple[Any, ...]) -> Any:
+    return stats.pearsonr(_as_array(np, inputs[0]), _as_array(np, inputs[1]), axis=-1).statistic
+
+
 _GMEAN = _stats_reduction("gmean")
 _HMEAN = _stats_reduction("hmean")
 _MOMENT = _stats_reduction("moment", parameter="order")
@@ -231,6 +235,11 @@ ACCURACY_CASES: tuple[AccuracyCase, ...] = (
     AccuracyCase("cauchy_ppf", "distributions", (0.8, 0.5, 2.0),
                  3.252763840942347, "scipy.stats.cauchy.ppf",
                  _stats_distribution("cauchy", "ppf"), "scale > 0; 0 < q < 1"),
+    # scipy.stats.pearsonr([1,2,3,4,10], [2,1,4,3,8], axis=-1).statistic
+    AccuracyCase("pearsonr_statistic", "correlation",
+                 (_A2, (2.0, 1.0, 4.0, 3.0, 8.0)), 0.9421630606623848,
+                 "scipy.stats.pearsonr", _pearsonr_statistic,
+                 "finite paired nonconstant vectors"),
 )
 
 

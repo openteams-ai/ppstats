@@ -20,6 +20,7 @@ to rebuild SciPy one subpackage at a time as the compiler's proving ground.
 |---|---|---|
 | Descriptive | `_descriptive` | `mean`, `variance`, `gmean`, `hmean`, `moment(a, order)`, `skew`, `kurtosis`, `sem(a, ddof)`, `zscore(a, ddof)` |
 | Continuous distributions | `_distributions` | `<name>_pdf`, `<name>_cdf`, `<name>_ppf` for `norm`, `logistic`, `expon`, `uniform`, `laplace`, and `cauchy` |
+| Correlation | `_correlation` | `pearsonr_statistic(x, y)` |
 
 Descriptive functions are reduction gufuncs (`(n)->()`, `(n),()->()`, or
 `(n),()->(n)`) that broadcast over batch dimensions. Numeric scipy
@@ -27,6 +28,8 @@ parameters are positional inputs; boolean scipy modes are fixed to their
 scipy defaults (`skew` biased, `kurtosis` Fisher + biased).
 `mean`/`variance` mirror `numpy.mean`/`numpy.var` and are exposed as
 documented conveniences. Distribution functions are scalar ufuncs.
+`pearsonr_statistic` is a statistic-only `(n),(n)->()` reduction; its p-value
+and result-object API are not yet implemented.
 
 ```python
 import numpy as np
@@ -45,6 +48,12 @@ from ppstats import norm_cdf, logistic_ppf
 
 norm_cdf(1.5, 0.5, 2.0)       # 0.69146247... (x, loc, scale)
 logistic_ppf(0.8, 0.5, 2.0)   # 3.27258872... (q, loc, scale)
+```
+
+```python
+from ppstats import pearsonr_statistic
+
+pearsonr_statistic([1., 2., 3.], [2., 4., 6.])  # 1.0
 ```
 
 Normal CDF/PPF accuracy is inherited from `ppspecial`. The CDF stays below

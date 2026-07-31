@@ -40,7 +40,7 @@ Acceptance criteria:
 
 - `pixi run -e dev test` passes (interpreted + compiled-extension tests).
 - `pixi run -e dev build-native` reports `_descriptive`, `_distributions`,
-  and the full package building natively with
+  `_correlation`, and the full package building natively with
   header/manifest sidecars.
 - `pixi run -e dev build-ext` registers every public function as a
   `numpy.ufunc`.
@@ -113,8 +113,10 @@ import-time compilation hooks are allowed.
 
 Sub-slices (T2.1 first; T2.2/T2.3/T2.4 then parallelize; T2.6 closes):
 
-- **T2.1 — Harness foundation** · `Done`. The canonical 27-export baseline
-  registry, comparator, and interpreted/native report are implemented.
+- **T2.1 — Harness foundation** · `Done`. The canonical public-export baseline
+  registry, initially 27 entries at T2.1 completion and extended to 28 by the
+  Target 5 statistic slice, is implemented. The comparator and
+  interpreted/native report are implemented.
   Default references are hardcoded and scipy-free; live scipy is lazy opt-in.
 - **T2.2 — Reduction edge cases** · implementation complete; parity `Blocked`
   on #36. The empirical edge matrix covers
@@ -260,11 +262,13 @@ to generate compiler pressure on local array workspaces (spec §7).
 
 ## Target 5: Correlation
 
-Status: `Later`
+Status: `Active`
 
-`pearsonr` is expressible today as `(n),(n)->()`; result objects
-(`statistic`, `pvalue`) want structs, and p-values want Target 3's
-distribution CDFs first.
+The statistic-only `pearsonr_statistic(x, y)` `(n),(n)->()` sub-slice is
+implemented and verified. The `pearsonr` result object (`statistic`, `pvalue`),
+weighted variants, and `nan_policy` remain deferred; result objects and
+p-values are gated on struct support alongside `describe` and
+`rv_continuous`.
 
 ## Blocked on named compiler capabilities
 
@@ -272,7 +276,7 @@ File the postpython issue with a minimal reproducer when starting each:
 
 - `rvs` sampling — needs a POST RNG model (design discussion first).
 - `fit` — needs callable parameters (ppoptimize is the lead driver).
-- `describe` / `rv_continuous`-style framework — needs structs
+- `describe` / `rv_continuous`-style framework / `pearsonr` result object — needs structs
   (`@dataclass` → C struct).
 
 ## postpython Request Backlog
