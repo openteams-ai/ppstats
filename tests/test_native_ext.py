@@ -1,25 +1,25 @@
 """Compiled NumPy extension vs. interpreted mode.
 
-Builds ppstats as a CPython extension module once per session, then
-verifies that every registered gufunc agrees with the interpreted POST
-Python implementation, including batch broadcasting behavior.
+Verifies that every registered gufunc agrees with the interpreted POST
+Python implementation, including batch broadcasting behavior. The
+extension itself comes from the session-scoped ``native`` fixture in
+tests/conftest.py.
 
 Interpreted references come from ppstats._descriptive directly — the
 package namespace may already prefer an installed native module.
 """
 
-import importlib.util
 import shutil
 import warnings
 
 import pytest
-import ppspecial
 
 np = pytest.importorskip("numpy")
 
 from _accuracy import (
     ACCURACY_CASES,
     DISTRIBUTION_EDGE_CASES,
+    compare,
     expected_outcomes_match,
     run_case,
     run_distribution_edge_case,
@@ -32,30 +32,6 @@ cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 pytestmark = pytest.mark.skipif(cc is None, reason="No C compiler available")
 
 PUBLIC = [case.name for case in ACCURACY_CASES]
-
-
-@pytest.fixture(scope="module")
-def native(tmp_path_factory):
-    from postpyc.build import build_file
-    from pathlib import Path
-    import sysconfig
-    import ppstats
-
-    out_dir = tmp_path_factory.mktemp("ppstats-ext")
-    # Use the interpreter's extension suffix (.pyd on Windows) so
-    # spec_from_file_location resolves an extension loader everywhere.
-    ext_suffix = sysconfig.get_config_var("EXT_SUFFIX")
-    ext = build_file(
-        Path(ppstats.__file__),
-        ext_module=True,
-        module_name="ppstats_native_test",
-        output=out_dir / f"ppstats_native_test{ext_suffix}",
-        search_paths=[Path(ppspecial.__file__).resolve().parent.parent],
-    )
-    spec = importlib.util.spec_from_file_location("ppstats_native_test", str(ext))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def test_all_public_gufuncs_registered(native):
@@ -270,3 +246,49 @@ def test_zero_scale_divergences_are_pinned_per_mode(native):
         )
         assert native_diagnostic is None, native_diagnostic
         assert interpreted_diagnostic is None, interpreted_diagnostic
+
+
+@pytest.mark.parametrize("case", ACCURACY_CASES, ids=lambda case: case.name)
+def test_reference_error_attribution(native, case):
+    """Report all three comparisons needed to localize a numerical regression.
+
+    The declared tolerance is the contract, and the two reference legs are
+    already covered case-by-case elsewhere. What this adds is the third leg
+    and a single message carrying all three, so a failure says *where* the
+    error entered: a regression that moves the interpreted and native legs
+    together is the algorithm, one that moves only the native leg is the
+    compiler, and native-vs-interpreted isolates the latter without a
+    reference at all.
+
+    These are measured errors, not portable invariants — they are evidence
+    about the source of a regression, never an accuracy claim.
+    """
+    interpreted_modules = {"descriptive": interp, "distributions": dist_interp}
+
+    with warnings.catch_warnings():
+        # Edge inputs in the registry legitimately trip invalid-value warnings.
+        warnings.simplefilter("ignore", RuntimeWarning)
+        interpreted_leg = run_case(case, interpreted_modules, source="hardcoded")
+        native_leg = run_case(case, native, source="hardcoded")
+        cross_leg = (
+            None
+            if interpreted_leg.error or native_leg.error
+            else compare(
+                native_leg.got,
+                interpreted_leg.got,
+                rtol=case.rtol,
+                atol=case.atol,
+                check_signed_zero=case.check_signed_zero,
+            )
+        )
+
+    message = (
+        f"{case.name}: interpreted-vs-reference={interpreted_leg.worst_error:.6g}, "
+        f"native-vs-reference={native_leg.worst_error:.6g}, "
+        f"native-vs-interpreted="
+        f"{'n/a' if cross_leg is None else format(cross_leg.worst_error, '.6g')} "
+        f"tolerance units"
+    )
+    assert interpreted_leg.passed, f"{message}\n  {interpreted_leg.diagnostic}"
+    assert native_leg.passed, f"{message}\n  {native_leg.diagnostic}"
+    assert cross_leg is not None and cross_leg.passed, message

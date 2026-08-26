@@ -78,14 +78,22 @@ numpy = "*"
 [tool.pixi.feature.dev.pypi-dependencies]
 build = ">=1.2"
 
+# scipy is the reference, never a runtime dependency: it is confined to this
+# opt-in environment and never enters `default` or `dev`.
+[tool.pixi.feature.scipy.dependencies]
+scipy = "*"
+
 [tool.pixi.environments]
 default = { solve-group = "default" }
 dev = { features = ["dev"], solve-group = "default" }
+scipy = { features = ["dev", "scipy"], solve-group = "default" }
 
 [tool.pixi.tasks]
 test = { cmd = "pytest tests/", description = "Run interpreted, NumPy extension, and C ABI tests." }
 test-long = { cmd = "pytest tests/ -m long_vector", description = "Run the opt-in n=1e6 long-vector summation contracts." }
 test-all = { cmd = "python -c \"pass\"", depends-on = ["test", "test-long"], description = "Run both routine and opt-in long-vector tests." }
+test-scipy = { cmd = "python scripts/test_scipy.py", description = "Run the suite against live SciPy; fails if scipy is absent or any test skips." }
+test-no-numpy = { cmd = "python scripts/test_no_numpy.py", description = "Pin the numpy-free boundary: scalar kernels work, reduction gufuncs raise." }
 build-dist = { cmd = "python -m build", description = "Build the source-only Python wheel and sdist." }
 build-native = { cmd = "python scripts/build_native.py", description = "Compile each kernel module to a native shared library and report status." }
 build-prefix = { cmd = "python scripts/build_prefix.py", description = "Build the libppstats package-manager layout under dist/prefix." }

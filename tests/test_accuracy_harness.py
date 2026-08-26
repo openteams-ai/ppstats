@@ -373,11 +373,40 @@ def test_distribution_edge_hardcoded_path_does_not_import_scipy(monkeypatch):
     assert attempted == []
 
 
+# Rows where live SciPy is 1 ULP below the pinned reference because numpy's
+# exp misrounds the near-tie exp(-2**-54). The pinned values are the
+# correctly-rounded ones and are deliberately kept.
+# See docs/issues/ppstats-numpy-exp-ulp-drift.md.
+NUMPY_EXP_ULP_DRIFT = frozenset({
+    "expon_pdf:x=0x1.0000000000001p-1:loc=0x1.0000000000000p-1:scale=0x1.0000000000000p+1",
+    "laplace_pdf:x=0x1.0000000000001p-1:loc=0x1.0000000000000p-1:scale=0x1.0000000000000p+1",
+})
+
+
 def test_live_scipy_edge_adapter_matches_hardcoded_rows_when_available():
     pytest.importorskip("scipy")
+    # Collect every mismatch rather than aborting on the first: one bad row and
+    # five hundred bad rows are different findings, and stopping early cannot
+    # tell them apart.
+    mismatched = {}
     for case in DISTRIBUTION_EDGE_CASES:
         live = scipy_distribution_edge_outcome(case)
-        assert expected_outcomes_match(live, case.scipy), f"{case.case_id}: {case.reference_call}"
+        if not expected_outcomes_match(live, case.scipy):
+            mismatched[case.case_id] = f"{case.reference_call}: live {live}, pinned {case.scipy}"
+
+    unexpected = sorted(set(mismatched) - NUMPY_EXP_ULP_DRIFT)
+    assert not unexpected, "live SciPy diverges from undocumented rows:\n" + "\n".join(
+        f"  {case_id}: {mismatched[case_id]}" for case_id in unexpected
+    )
+
+    # The allowlist is debt, not a permanent exemption: when numpy's exp is
+    # fixed these rows match again and must be removed from it.
+    resolved = sorted(NUMPY_EXP_ULP_DRIFT - set(mismatched))
+    assert not resolved, (
+        "these rows now match live SciPy; drop them from NUMPY_EXP_ULP_DRIFT and "
+        "close docs/issues/ppstats-numpy-exp-ulp-drift.md:\n"
+        + "\n".join(f"  {case_id}" for case_id in resolved)
+    )
 
 
 def test_run_case_returns_execution_diagnostics_instead_of_raising():
