@@ -1,19 +1,18 @@
 """Compiled NumPy extension vs. interpreted mode.
 
-Builds ppstats as a CPython extension module once per session, then
-verifies that every registered gufunc agrees with the interpreted POST
-Python implementation, including batch broadcasting behavior.
+Verifies that every registered gufunc agrees with the interpreted POST
+Python implementation, including batch broadcasting behavior. The
+extension itself comes from the session-scoped ``native`` fixture in
+tests/conftest.py.
 
 Interpreted references come from ppstats._descriptive directly — the
 package namespace may already prefer an installed native module.
 """
 
-import importlib.util
 import shutil
 import warnings
 
 import pytest
-import ppspecial
 
 np = pytest.importorskip("numpy")
 
@@ -32,30 +31,6 @@ cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 pytestmark = pytest.mark.skipif(cc is None, reason="No C compiler available")
 
 PUBLIC = [case.name for case in ACCURACY_CASES]
-
-
-@pytest.fixture(scope="module")
-def native(tmp_path_factory):
-    from postpyc.build import build_file
-    from pathlib import Path
-    import sysconfig
-    import ppstats
-
-    out_dir = tmp_path_factory.mktemp("ppstats-ext")
-    # Use the interpreter's extension suffix (.pyd on Windows) so
-    # spec_from_file_location resolves an extension loader everywhere.
-    ext_suffix = sysconfig.get_config_var("EXT_SUFFIX")
-    ext = build_file(
-        Path(ppstats.__file__),
-        ext_module=True,
-        module_name="ppstats_native_test",
-        output=out_dir / f"ppstats_native_test{ext_suffix}",
-        search_paths=[Path(ppspecial.__file__).resolve().parent.parent],
-    )
-    spec = importlib.util.spec_from_file_location("ppstats_native_test", str(ext))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def test_all_public_gufuncs_registered(native):
